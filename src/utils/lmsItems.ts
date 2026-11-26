@@ -1,6 +1,7 @@
-import { AssignmentItem, LectureItem } from '../types';
+import { AssignmentItem, LectureItem, HomepageData } from '../types';
 import { parseLectureDeadline, stripLectureProgress } from '../services/lmsScraper';
 import type { ReminderItem } from '../services/backgroundSync';
+import { upcomingScheduleDeadlines, scheduleDeadlineMs } from '../services/homepageScraper';
 
 /** 진행 중인 과제·퀴즈: 미제출이면서 마감이 지나지 않았거나 마감일이 없는 항목 */
 export function isActiveAssignment(a: AssignmentItem, nowMs: number = Date.now()): boolean {
@@ -54,4 +55,16 @@ export function buildReminderItems(
     });
   }
   return items;
+}
+
+/** 학사일정 마감 알림 (신청·등록·납부 기간의 종료일 18:00 기준). ID는 LMS 항목과 겹치지 않게 접두어를 붙임 */
+export function buildScheduleReminderItems(homepage: HomepageData | undefined, nowMs: number = Date.now()): ReminderItem[] {
+  return upcomingScheduleDeadlines(homepage, nowMs).map(e => ({
+    id: `hp_schedule_${e.id}`,
+    kind: 'schedule' as const,
+    courseNm: '', // 위젯에 "[학사] 제목"으로 보이도록 비워 둠
+    title: e.title,
+    deadlineStr: e.rawDate,
+    deadlineMs: scheduleDeadlineMs(e),
+  }));
 }

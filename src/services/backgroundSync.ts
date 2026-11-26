@@ -44,7 +44,7 @@ export interface BackgroundSyncPluginInterface {
 /** 마감 알림 대상 (네이티브 DeadlineReminders.Item과 같은 모양) */
 export interface ReminderItem {
   id: string;
-  kind: 'assignment' | 'quiz' | 'lecture';
+  kind: 'assignment' | 'quiz' | 'lecture' | 'schedule'; // schedule: 홈페이지 학사일정 (신청·등록·납부 기간 마감)
   courseNm: string;
   title: string;
   deadlineStr: string;

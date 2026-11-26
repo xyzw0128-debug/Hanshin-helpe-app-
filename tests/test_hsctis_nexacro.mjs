@@ -2735,8 +2735,131 @@ console.log('\nTest 45: Chapel seat request & parsing...');
   console.log('  -> Test 45 Chapel seat PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 46: 홈페이지 학사일정·게시판 공지 해석, 요청 간격, 새 글 판단, 학사일정 마감 알림
+// -------------------------------------------------------------
+console.log('\nTest 46: Homepage schedule & board notices...');
+{
+  const hp = await import('../src/services/homepageScraper.ts');
+  const { buildScheduleReminderItems } = await import('../src/utils/lmsItems.ts');
+  const { HttpClient } = await import('../src/services/httpClient.js');
+
+  // yearSchdul 응답 형식 (실제 구조, 값은 일부)
+  const yearHtml = (year) => `<input type="hidden" name="year" id="year" value='${year}'/>
+  <div id="timeTableList" class="listDay yearSchdul yearList"><ul>
+  <li><h3> 1월</h3><dl>
+    <dt> <span class=""> 01-01 (목) </span> </dt>
+    <dd> <a href="#" onclick="javascript:set_layer('2860', 'kor', '101');" class="onDate"> 신정 </a> </dd>
+    <dt> <span class=""> 01-06 (화) ~ 01-08 (목) </span> </dt>
+    <dd> <a href="#" onclick="javascript:set_layer('2861', 'kor', '101');" class="onDate"> 복학,휴학기간 </a> </dd>
+  </dl></li>
+  <li><h3> 12월</h3><dl>
+    <dt> <span class=""> 12-22 (화) ~ 01-12 (화) </span> </dt>
+    <dd> <a href="#" onclick="javascript:set_layer('2900', 'kor', '101');" class="onDate"> 겨울 계절학기 수강신청 &amp; 등록기간 </a> </dd>
+  </dl></li></ul></div>`;
+  const ev = hp.parseYearSchedule(yearHtml(2026), 2026);
+  assert.strictEqual(ev.length, 3);
+  assert.deepStrictEqual(ev[0], { id: '2860', title: '신정', startDate: '2026-01-01', endDate: '2026-01-01', rawDate: '01-01 (목)' });
+  assert.deepStrictEqual([ev[1].startDate, ev[1].endDate, ev[1].title], ['2026-01-06', '2026-01-08', '복학,휴학기간']);
+  // 종료 월이 작으면 다음 해
+  assert.deepStrictEqual([ev[2].startDate, ev[2].endDate], ['2026-12-22', '2027-01-12']);
+  assert.strictEqual(ev[2].title, '겨울 계절학기 수강신청 & 등록기간');
+  assert.deepStrictEqual(hp.parseYearSchedule('<html>오류</html>', 2026), []);
+
+  // artclList 응답 형식: 고정 공지(_artclNotice) + 일반 글
+  const row = (no, title, { pinned = false, date = '2026.11.17' } = {}) => `<tr class="${pinned ? 'headline ' : ''}">
+    <td class="_artclTdNum">${pinned ? '<span class="_artclNotice _artclNnotice">일반공지</span>' : '1615'}</td>
+    <td class="_artclTdTitle"> <a href="/bbs/kor/274/${no}/artclView.do?layout=unknown" onclick="jf_viewArtcl('kor', '274', '${no}')" class="artclLinkView">
+      ${pinned ? '[ 일반공지 ] ' : ''}<strong>${title}</strong> <span class="newArtcl">새글</span> </a> </td>
+    <td class="_artclTdWriter"> 홍길동 </td> <td class="_artclTdRdate">${date}</td> <td class="_artclTdAccess"> 706 </td> </tr>`;
+  const listHtml = (rows) => `<table><thead><tr><th>번호</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+  const list = hp.parseBoardList(listHtml([row('330025', '[수업] 공결 신청 안내', { pinned: true, date: '2026.08.26' }), row('338555', '[계절학기] 개설 &amp; 폐강 안내'), row('338531', '분납 안내')]), '274');
+  assert.strictEqual(list.length, 3);
+  assert.deepStrictEqual(list[0], {
+    boardId: '274', artclNo: '330025', title: '[수업] 공결 신청 안내', author: '홍길동', dateStr: '2026.08.26', pinned: true,
+    url: 'https://www.hs.ac.kr/bbs/kor/274/330025/artclView.do',
+  });
+  assert.strictEqual(list[1].title, '[계절학기] 개설 & 폐강 안내');
+  assert.ok(!list[1].pinned && !list[1].url.includes('layout'));
+  assert.deepStrictEqual(hp.parseBoardList('<html></html>', '274'), []);
+
+  // 새 글 판단: 기록이 없으면 알리지 않고, 이전 최대 번호보다 큰 글만
+  assert.deepStrictEqual(hp.findNewNotices(list, undefined), []);
+  assert.deepStrictEqual(hp.findNewNotices(list, 338531).map(n => n.artclNo), ['338555']);
+  assert.deepStrictEqual(hp.findNewNotices(list, 338555), []);
+
+  // 11~12월엔 다음 해 일정도
+  assert.deepStrictEqual(hp.scheduleYears(new Date(2026, 5, 1)), [2026]);
+  assert.deepStrictEqual(hp.scheduleYears(new Date(2026, 10, 26)), [2026, 2027]);
+
+  // syncHomepage: 요청 간격, 새 글, 실패 시 이전 데이터 유지
+  const origGet = HttpClient.get;
+  const calls = [];
+  let boardRows = { '274': [row('338531', '분납 안내')], '275': [row('338000', '장학 안내')] };
+  let failBoards = false;
+  HttpClient.get = async (opts) => {
+    calls.push(opts.url.replace('https://www.hs.ac.kr', '') + (opts.params?.year ? `?year=${opts.params.year}` : ''));
+    if (opts.url.includes('yearSchdul')) return { status: 200, data: yearHtml(Number(opts.params.year)), headers: {}, url: opts.url };
+    const id = opts.url.match(/bbs\/kor\/(\d+)\//)[1];
+    if (failBoards) throw new Error('network');
+    assert.deepStrictEqual(opts.params, { page: '1', row: '5' });
+    return { status: 200, data: listHtml(boardRows[id] || [row('100', '기타')]), headers: {}, url: opts.url };
+  };
+  try {
+    const t0 = new Date(2026, 10, 26, 10, 0);
+    const r1 = await hp.syncHomepage(undefined, t0);
+    assert.ok(r1.changed);
+    assert.strictEqual(calls.length, 2 + 5); // 2026·2027 학사일정 + 게시판 5개
+    assert.deepStrictEqual(Object.keys(r1.data.schedules).sort(), ['2026', '2027']);
+    assert.deepStrictEqual(r1.newNotices, []); // 첫 동기화는 기준만 잡음
+    assert.strictEqual(r1.data.lastSeenArtclNo['274'], 338531);
+
+    // 1시간 뒤: 둘 다 기한 전 → 요청 없음
+    calls.length = 0;
+    const r2 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 60 * 60 * 1000));
+    assert.strictEqual(calls.length, 0);
+    assert.ok(!r2.changed);
+
+    // 3시간 뒤: 공지만 다시 (학사·장학 새 글은 알림 대상, 일반 게시판 새 글은 알리지 않음)
+    boardRows = { '274': [row('338555', '새 학사 글'), row('338531', '분납 안내')], '275': [row('338000', '장학 안내')], '24': [row('999999', '일반 새 글')] };
+    const r3 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 3 * 60 * 60 * 1000));
+    assert.strictEqual(calls.length, 5);
+    assert.ok(calls.every(c => c.includes('artclList')));
+    assert.deepStrictEqual(r3.newNotices.map(n => n.artclNo), ['338555']);
+    assert.strictEqual(r3.data.lastSeenArtclNo['274'], 338555);
+
+    // 게시판 요청이 모두 실패하면 이전 공지·시각 유지
+    calls.length = 0;
+    failBoards = true;
+    const r4 = await hp.syncHomepage(r3.data, new Date(t0.getTime() + 6 * 60 * 60 * 1000));
+    assert.ok(!r4.changed);
+    assert.strictEqual(r4.data.notices['274'].length, 2);
+    assert.strictEqual(r4.data.noticesFetchedAt, r3.data.noticesFetchedAt);
+
+    // force는 간격 무시
+    failBoards = false;
+    calls.length = 0;
+    await hp.syncHomepage(r3.data, new Date(t0.getTime() + 3 * 60 * 60 * 1000 + 1000), true);
+    assert.strictEqual(calls.length, 7);
+  } finally {
+    HttpClient.get = origGet;
+  }
+
+  // 학사일정 마감 알림: 신청·등록·납부·기간 일정만, 종료일 18:00, 지난 일정 제외
+  const data = { schedules: { '2026': ev }, notices: {}, lastSeenArtclNo: {} };
+  const now = new Date(2026, 0, 7, 9, 0).getTime();
+  const items = buildScheduleReminderItems(data, now);
+  assert.deepStrictEqual(items.map(i => i.id), ['hp_schedule_2861', 'hp_schedule_2900']); // 신정 제외
+  assert.strictEqual(items[0].kind, 'schedule');
+  assert.strictEqual(items[0].deadlineMs, new Date(2026, 0, 8, 18, 0).getTime());
+  assert.strictEqual(items[0].deadlineStr, '01-06 (화) ~ 01-08 (목)');
+  assert.deepStrictEqual(buildScheduleReminderItems(data, new Date(2026, 0, 8, 18, 0).getTime()).map(i => i.id), ['hp_schedule_2900']);
+  assert.deepStrictEqual(buildScheduleReminderItems(undefined, now), []);
+  console.log('  -> Test 46 Homepage schedule & notices PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (45/45)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (46/46)');
 console.log('======================================================\n');
 
 

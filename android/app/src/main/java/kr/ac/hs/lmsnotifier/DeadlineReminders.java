@@ -57,6 +57,8 @@ public final class DeadlineReminders {
     public static final String KIND_ASSIGNMENT = "assignment";
     public static final String KIND_QUIZ = "quiz";
     public static final String KIND_LECTURE = "lecture";
+    /** 홈페이지 학사일정(신청·등록·납부 기간). 앱이 넘기기만 하고 워커의 merge는 건드리지 않음 */
+    public static final String KIND_SCHEDULE = "schedule";
 
     public static class Item {
         public String id;
@@ -223,8 +225,9 @@ public final class DeadlineReminders {
         return prefs(context).getLong(KEY_CHECKED_AT, 0L);
     }
 
-    /** 항목을 열 화면 (알림·위젯을 눌렀을 때): 온라인 강의는 강의 목록, 과제·퀴즈는 과제 목록 */
+    /** 항목을 열 화면 (알림·위젯을 눌렀을 때): 온라인 강의는 강의 목록, 과제·퀴즈는 과제 목록, 학사일정은 학사 탭 */
     static String openTarget(Item it) {
+        if (KIND_SCHEDULE.equals(it.kind)) return "academics:schedule";
         return KIND_LECTURE.equals(it.kind) ? "lms:lectures" : "lms:assignments";
     }
 
@@ -306,13 +309,14 @@ public final class DeadlineReminders {
 
     /** 진단 로그용 "assignment 2, lecture 1" */
     private static String countByKind(List<Item> items) {
-        int a = 0, q = 0, l = 0;
+        int a = 0, q = 0, l = 0, sc = 0;
         for (Item it : items) {
             if (KIND_LECTURE.equals(it.kind)) l++;
             else if (KIND_QUIZ.equals(it.kind)) q++;
+            else if (KIND_SCHEDULE.equals(it.kind)) sc++;
             else a++;
         }
-        return "assignment " + a + ", quiz " + q + ", lecture " + l;
+        return "assignment " + a + ", quiz " + q + ", lecture " + l + ", schedule " + sc;
     }
 
     private static Uri alarmUri(String itemId, String slot) {
@@ -330,6 +334,19 @@ public final class DeadlineReminders {
 
     static int immutableFlag() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
+    }
+
+    /** 알림 제목: "⏰ [과목] 마감 하루 전", 학사일정은 "📅 [학사일정] 내일 마감" (마감 시각이 추정값이라 시간은 말하지 않음) */
+    static String notificationTitle(Item item, String slot) {
+        boolean d1 = SLOT_D1.equals(slot);
+        if (KIND_SCHEDULE.equals(item.kind)) {
+            return "📅 [학사일정] " + (d1 ? "내일 마감" : "오늘 마감");
+        }
+        boolean lecture = KIND_LECTURE.equals(item.kind);
+        String when = d1 ? "마감 하루 전" : "마감 3시간 전";
+        String emoji = d1 ? "⏰ " : "🔥 ";
+        String course = item.courseNm == null || item.courseNm.isEmpty() ? "" : "[" + item.courseNm + "] ";
+        return emoji + course + (lecture ? "온라인 강의 " : "") + when;
     }
 
     /** 알람 시각에 호출: 항목이 아직 목록에 있고 마감 전일 때만 알림 */
@@ -353,15 +370,11 @@ public final class DeadlineReminders {
             return;
         }
 
-        boolean lecture = KIND_LECTURE.equals(item.kind);
-        String when = SLOT_D1.equals(slot) ? "마감 하루 전" : "마감 3시간 전";
-        String emoji = SLOT_D1.equals(slot) ? "⏰ " : "🔥 ";
-        String course = item.courseNm == null || item.courseNm.isEmpty() ? "" : "[" + item.courseNm + "] ";
-        String title = emoji + course + (lecture ? "온라인 강의 " : "") + when;
+        String title = notificationTitle(item, slot);
         String body = item.title + (item.deadlineStr == null || item.deadlineStr.isEmpty() ? "" : "\n기한: " + item.deadlineStr);
 
         int notifId = (itemId + "|" + slot).hashCode() & 0x7FFFFFFF;
-        post(context, CHANNEL_ID, CHANNEL_NAME, "과제·퀴즈·온라인 강의 마감 전 알림", notifId, title, body, openTarget(item), itemId);
+        post(context, CHANNEL_ID, CHANNEL_NAME, "과제·퀴즈·온라인 강의·학사일정 마감 전 알림", notifId, title, body, openTarget(item), itemId);
         DebugLog.log(context, "reminder", "fired " + slot + " for " + item.kind);
     }
 

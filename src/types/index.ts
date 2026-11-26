@@ -213,6 +213,37 @@ export interface AcademicData {
   chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
 }
 
+/** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */
+export interface AcademicEvent {
+  id: string; // 홈페이지 일정 번호 (set_layer 첫 인자). 없으면 날짜+제목
+  title: string;
+  startDate: string;
+  endDate: string; // 하루 일정이면 startDate와 같음
+  rawDate: string; // 원문 (예: "02-03 (화) ~ 02-05 (목)")
+}
+
+/** 홈페이지 게시판 공지 한 건 (artclList) */
+export interface HomepageNotice {
+  boardId: string; // 24 일반, 273 행사, 274 학사, 275 장학, 276 취업
+  artclNo: string;
+  title: string;
+  author: string;
+  dateStr: string; // "2026.11.17"
+  pinned: boolean; // 목록 맨 위 고정 공지 (매 쪽 반복)
+  url: string;
+}
+
+export interface HomepageData {
+  /** 연도별 학사일정 ("2026" → 일정 목록) */
+  schedules: Record<string, AcademicEvent[]>;
+  scheduleFetchedAt?: number;
+  /** 게시판별 최근 공지 */
+  notices: Record<string, HomepageNotice[]>;
+  noticesFetchedAt?: number;
+  /** 게시판별로 이미 본 가장 큰 글 번호 (고정 공지 제외). 새 글 알림 판단용 */
+  lastSeenArtclNo: Record<string, number>;
+}
+
 export interface AppStateData {
   lastSyncTime: string | null;
   lastSyncAt?: number; // 마지막으로 LMS 동기화에 성공한 시각(epoch ms). 앱 복귀 시 다시 동기화할지 판단, 날짜 표시
@@ -226,5 +257,6 @@ export interface AppStateData {
   materials?: MaterialItem[]; // LMS 자료실
   profile?: StudentProfile; // LMS 세션 정보(이름·학번·학과) 캐시
   academicData?: AcademicData;
+  homepage?: HomepageData; // 홈페이지 학사일정·게시판 공지 (로그인 불필요)
 }
 

@@ -95,7 +95,7 @@ function lmsDevProxyPlugin(): Plugin {
 
             // SSRF & Open Proxy 방어: 허용된 한신대학교 공식 도메인 및 HTTPS 프로토콜만 프록시 허용
             const targetUrl = new URL(url);
-            const ALLOWED_HOSTS = ['sso2.hs.ac.kr', 'lms.hs.ac.kr', 'sso.hs.ac.kr', 'hsctis.hs.ac.kr'];
+            const ALLOWED_HOSTS = ['sso2.hs.ac.kr', 'lms.hs.ac.kr', 'sso.hs.ac.kr', 'hsctis.hs.ac.kr', 'www.hs.ac.kr'];
             if (!ALLOWED_HOSTS.includes(targetUrl.hostname) || targetUrl.protocol !== 'https:') {
               res.statusCode = 403;
               res.setHeader('Content-Type', 'application/json');

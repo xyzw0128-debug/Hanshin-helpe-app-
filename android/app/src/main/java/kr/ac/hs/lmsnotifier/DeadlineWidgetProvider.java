@@ -89,7 +89,8 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
                 views.setTextViewText(URGENT_BADGE_IDS[i], badge.text);
                 views.setViewVisibility(BADGE_IDS[i], badge.urgent ? View.GONE : View.VISIBLE);
                 views.setViewVisibility(URGENT_BADGE_IDS[i], badge.urgent ? View.VISIBLE : View.GONE);
-                String prefix = DeadlineReminders.KIND_LECTURE.equals(it.kind) ? "[강의] " : "";
+                String prefix = DeadlineReminders.KIND_LECTURE.equals(it.kind) ? "[강의] "
+                        : DeadlineReminders.KIND_SCHEDULE.equals(it.kind) ? "[학사] " : "";
                 String course = it.courseNm == null || it.courseNm.isEmpty() ? "" : " · " + it.courseNm;
                 views.setTextViewText(TITLE_IDS[i], prefix + it.title + course);
                 // 줄을 누르면 그 항목 상세 (마감 알림을 눌렀을 때와 같은 화면)

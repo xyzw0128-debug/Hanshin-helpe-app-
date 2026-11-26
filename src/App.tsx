@@ -254,7 +254,7 @@ export const App: React.FC = () => {
       const hasAccount = !!(cfg.userId && cfg.userPw);
       // 저장된 목록으로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로)
       if (hasAccount) {
-        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg).catch(e => console.warn('Reminder sync failed', e));
+        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage).catch(e => console.warn('Reminder sync failed', e));
       }
       // 알림 권한, 백그라운드 동기화 예약, 세션 쿠키 복원은 서로 독립이라 함께 처리 (시작 대기 시간 단축)
       // Capacitor가 앱 시작 시 지운 LMS 세션 쿠키를 복원 → 세션이 살아 있으면 SSO 재로그인 생략(PC 세션 보호)
@@ -410,7 +410,7 @@ export const App: React.FC = () => {
         resumeSync();
       }
       if (changed('ddayReminderEnabled') || changed('threeHourReminderEnabled') || changed('pushNotificationsEnabled')) {
-        syncDeadlineReminders(stateRef.current.assignments, stateRef.current.lectures, next).catch(e =>
+        syncDeadlineReminders(stateRef.current.assignments, stateRef.current.lectures, next, undefined, stateRef.current.homepage).catch(e =>
           console.warn('Reminder sync failed', e)
         );
       }
@@ -546,6 +546,9 @@ export const App: React.FC = () => {
       goTo({ tab: 'lms', lmsSub: sub as LmsSubTab });
       pendingOpenItemRef.current = t.itemId ? { sub: sub as LmsSubTab, itemId: t.itemId } : null;
       tryOpenPendingItem();
+    } else if (tab === 'academics') {
+      // 학사일정 마감 알림 (일정 화면은 나중에 추가 → 지금은 학사 탭)
+      goTo({ tab: 'academics' });
     } else if (tab === 'home') {
       goHome();
     }

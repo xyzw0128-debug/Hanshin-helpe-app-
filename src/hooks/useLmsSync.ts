@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
-import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Course, TodoListResult } from '../types';
+import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Course, TodoListResult, HomepageData } from '../types';
 import { saveAppState } from '../services/storage';
 import { LmsAuthService, isCredentialsError } from '../services/lmsAuth';
 import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../services/lmsScraper';
@@ -12,7 +12,8 @@ import {
   saveLmsSession,
   syncNativeReminders,
 } from '../services/backgroundSync';
-import { buildReminderItems } from '../utils/lmsItems';
+import { buildReminderItems, buildScheduleReminderItems } from '../utils/lmsItems';
+import { syncHomepage, HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { debugLog } from '../services/debugLog';
@@ -34,7 +35,7 @@ const isSessionExpiredError = (e: any): boolean =>
 const LEGACY_REMINDERS_CLEARED_KEY = 'hs_legacy_reminders_cleared';
 
 /**
- * 마감 하루 전·3시간 전 알림 갱신 (과제·퀴즈·온라인 강의).
+ * 마감 하루 전·3시간 전 알림 갱신 (과제·퀴즈·온라인 강의, 홈페이지 학사일정의 신청·등록 마감).
  * 네이티브(DeadlineReminders)가 화면이 꺼져 있어도 울리는 알람으로 예약하고, 백그라운드 확인이 제출·수강 완료를 반영한다.
  * checkedAt: 방금 동기화로 받아 온 목록일 때만 넘김 (홈 화면 위젯의 확인 시각). 저장된 목록으로 다시 예약할 때는 생략
  */
@@ -42,9 +43,10 @@ export async function syncDeadlineReminders(
   assignments: AssignmentItem[],
   lectures: LectureItem[],
   cfg: UserConfig,
-  checkedAt?: number
+  checkedAt?: number,
+  homepage?: HomepageData
 ): Promise<void> {
-  const items = buildReminderItems(assignments, lectures);
+  const items = [...buildReminderItems(assignments, lectures), ...buildScheduleReminderItems(homepage)];
   await syncNativeReminders(items, {
     enabled: cfg.pushNotificationsEnabled !== false,
     dayBefore: cfg.ddayReminderEnabled !== false,
@@ -90,6 +92,35 @@ export function useLmsSync(
   configRef.current = config;
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  /** 홈페이지 갱신 → 상태 저장, 학사·장학 새 글 알림, 학사일정이 바뀌면 마감 알림 다시 예약 */
+  const refreshHomepage = useCallback(
+    async (cfg: UserConfig, assignments: AssignmentItem[], lectures: LectureItem[]) => {
+      const prevHp = stateRef.current.homepage;
+      const { data, newNotices, changed } = await syncHomepage(prevHp);
+      if (!changed) return;
+      const next: AppStateData = { ...stateRef.current, homepage: data };
+      stateRef.current = next;
+      setState(next);
+      await saveAppState(next);
+
+      if (cfg.newNoticeAlert !== false && cfg.pushNotificationsEnabled !== false) {
+        for (const n of newNotices.slice(0, 5)) {
+          const board = HOMEPAGE_BOARDS.find(b => b.id === n.boardId)?.name || '학교';
+          NotificationService.sendLocalNotification(
+            `🏫 [${board} 공지] 새 글`,
+            n.title,
+            `hp_${n.boardId}_${n.artclNo}`,
+            { open: 'home', itemId: `hp_${n.boardId}_${n.artclNo}` }
+          );
+        }
+      }
+      if (data.scheduleFetchedAt !== prevHp?.scheduleFetchedAt) {
+        await syncDeadlineReminders(assignments, lectures, cfg, undefined, data);
+      }
+    },
+    [setState]
+  );
 
   const performSync = useCallback(async (userCfg?: UserConfig, curState?: AppStateData, options?: SyncOptions) => {
     const silent = options?.silent ?? false;
@@ -452,7 +483,12 @@ export function useLmsSync(
         ...allNotices.map(n => n.id),
       ]);
       saveLmsSession();
-      syncDeadlineReminders(allAssignments, allLectures, activeCfg, Date.now()).catch(e => console.warn('Reminder sync failed', e));
+      syncDeadlineReminders(allAssignments, allLectures, activeCfg, Date.now(), updatedState.homepage).catch(e =>
+        console.warn('Reminder sync failed', e)
+      );
+
+      // 홈페이지 학사일정·게시판 공지 (로그인 불필요, 기한이 지난 것만 요청). 실패해도 LMS 동기화와 무관
+      refreshHomepage(activeCfg, allAssignments, allLectures).catch(e => console.warn('Homepage sync failed', e));
 
       // 4. 백그라운드 비동기 AI 공지 요약 (UI 차단 없음)
       const apiKeyToUse = activeCfg.useGeminiSummary !== false ? activeCfg.geminiApiKey : '';
@@ -566,7 +602,7 @@ export function useLmsSync(
       activeSyncsRef.current--;
       setIsSyncing(activeSyncsRef.current > 0);
     }
-  }, [setIsSyncing, setState, setConfig, setActiveTab, showToast, onCredentialsRejected]);
+  }, [setIsSyncing, setState, setConfig, setActiveTab, showToast, onCredentialsRejected, refreshHomepage]);
 
   return { isSyncing, performSync };
 }

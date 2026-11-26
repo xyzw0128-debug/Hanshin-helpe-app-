@@ -89,4 +89,21 @@ public class DeadlineRemindersTest {
         assertEquals(59, c.get(Calendar.MINUTE));
         assertEquals(59, c.get(Calendar.SECOND));
     }
+
+    @Test
+    public void scheduleItemSurvivesMerge() {
+        // 학사일정은 앱만 넘기고 LMS 목록에는 없음 → 워커가 합칠 때 지우면 안 됨
+        DeadlineReminders.Item sc = reminder("hp_schedule_2864", "2026.10.20 18:00");
+        sc.kind = DeadlineReminders.KIND_SCHEDULE;
+        sc.courseNm = "";
+        DeadlineReminders.MergeResult r = DeadlineReminders.merge(
+                saved(sc), pending("C1_assignment_2", "2026.10.16 23:59"), Collections.singleton("C1_assignment_1"), NOW);
+        assertEquals(0, r.removed.size());
+        assertEquals(2, r.next.size());
+        assertEquals(DeadlineReminders.KIND_SCHEDULE, r.next.get(0).kind);
+        assertEquals("academics:schedule", DeadlineReminders.openTarget(sc));
+        assertEquals("📅 [학사일정] 내일 마감", DeadlineReminders.notificationTitle(sc, DeadlineReminders.SLOT_D1));
+        assertEquals("⏰ [과목] 마감 하루 전",
+                DeadlineReminders.notificationTitle(reminder("x", "2026.10.20 18:00"), DeadlineReminders.SLOT_D1));
+    }
 }
