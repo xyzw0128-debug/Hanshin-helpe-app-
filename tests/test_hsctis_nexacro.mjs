@@ -2964,8 +2964,97 @@ console.log('\nTest 47: HSCTIS application periods...');
   console.log('  -> Test 47 Application periods PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 48: 등록금 납부 결과(1919)·장학 수혜 내역(2066) 요청·해석 — 앱 동기화에는 아직 연결 안 함
+// -------------------------------------------------------------
+console.log('\nTest 48: Tuition payments & scholarships...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { NexacroClient } = await import('../src/services/nexacroClient.js');
+  const { HsctisAuthService } = await import('../src/services/hsctisAuth.js');
+  const origPost = NexacroClient.postService;
+  const ok = (datasets) => ({ parameters: {}, datasets, errorCode: '0', errorMsg: '' });
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  try {
+    // 조회 기간: select_dt → DT_YN 1 이면 select
+    const sent = [];
+    NexacroClient.postService = async (svc, opts) => {
+      const ti = JSON.parse(opts.variables.TRANS_INFO);
+      sent.push({ svc, id: ti[0].id, vars: opts.variables });
+      if (ti[0].id === 'select_dt') return ok({ output1: [{ DT_YN: '1' }] });
+      return ok({ output1: [
+        { REGI_YEAR: '2026', REGI_SMST_GBCD: '1', REGI_KN_GBCD: '1', REGI_GRADE_GBCD: '2', STD_NO: '202400001', STD_NM: '홍길동', SBJT_NM: '학과',
+          SUM_ETRNCF: '0', SUM_TUTF: '3,500,000', STD_ASSC_AMT: '20000', GNR_STD_ASSC_AMT: '15000', OT_AMT: '0', DONGMOON_AMT: '5000',
+          SCGR_SCHLSHIP_AMT: '700000', SUBR_SCHLSHIP_AMT: '300000', SUM_SCHLSHIP_AMT: '1000000.0', SUM_FREE_AMT: '0', REGI_AMT: '3540000', PMNT_AMT: '2540000', PMNT_DT: '20260215' },
+        { REGI_YEAR: '2026', REGI_SMST_GBCD: '2', STD_NO: '202400001', STD_NM: '홍길동', SBJT_NM: '학과', SUM_TUTF: '3500000', SUM_SCHLSHIP_AMT: '0', PMNT_AMT: '3500000', PMNT_DT: '' },
+      ] });
+    };
+    const info = await HsctisScraperService.getTuitionPayments('202400001');
+    assert.deepStrictEqual(sent.map(x => [x.svc, x.id, x.vars.SYSTEM_MENU_CD]), [
+      ['ur61_0261002', 'select_dt', '1919'], ['ur61_0261002', 'select', '1919'],
+    ]);
+    const v = sent[1].vars;
+    assert.strictEqual(v.crypto_STD_NO, b64('202400001'));
+    assert.strictEqual(v.crypto_SBJT_CD, b64('000001'));
+    assert.strictEqual(v.crypto_AUTH_APPL_YN, b64('0'));
+    assert.strictEqual(v.crypto_ORGN_GBCD, b64('30'), '소속구분이 비면 0행이 옴');
+    assert.strictEqual(info.available, true);
+    // 최신 학기 먼저, 필요한 열만 (이름·학번 없음)
+    const zero = { regiKindCode: '', gradeCode: '', entranceFee: 0, deptFee: 0, studentUnionFee: 0, orientationFee: 0, alumniFee: 0,
+      innerScholarship: 0, outerScholarship: 0, freeAmount: 0, registrationAmount: 0 };
+    assert.deepStrictEqual(info.payments, [
+      { ...zero, year: '2026', semester: '2', paidDate: '', tuition: 3500000, scholarship: 0, paid: 3500000 },
+      { year: '2026', semester: '1', paidDate: '2026-02-15', regiKindCode: '1', gradeCode: '2', entranceFee: 0, tuition: 3500000,
+        deptFee: 20000, studentUnionFee: 15000, orientationFee: 0, alumniFee: 5000, innerScholarship: 700000, outerScholarship: 300000,
+        scholarship: 1000000, freeAmount: 0, registrationAmount: 3540000, paid: 2540000 },
+    ]);
+    assert.ok(!JSON.stringify(info).includes('홍길동') && !JSON.stringify(info).includes('202400001'));
+
+    // 조회 기간 밖: select를 보내지 않음
+    sent.length = 0;
+    NexacroClient.postService = async (svc, opts) => {
+      sent.push(JSON.parse(opts.variables.TRANS_INFO)[0].id);
+      return ok({ output1: [{ DT_YN: '0' }] });
+    };
+    assert.deepStrictEqual(await HsctisScraperService.getTuitionPayments('202400001'), { available: false, payments: [] });
+    assert.deepStrictEqual(sent, ['select_dt']);
+
+    // 세션 만료는 HsctisSessionError
+    NexacroClient.postService = async () => ({ parameters: {}, datasets: {}, errorCode: 'SESSION_EXPIRED', errorMsg: '' });
+    assert.ok(HsctisScraperService.isSessionError(await HsctisScraperService.getTuitionPayments('202400001').catch(e => e)));
+
+    // 장학 수혜 내역: 조건 없이 select, 후보 열 이름으로 해석
+    let schSent = null;
+    NexacroClient.postService = async (svc, opts) => {
+      schSent = { svc, vars: opts.variables, ti: JSON.parse(opts.variables.TRANS_INFO) };
+      return ok({ output1: [
+        { EFLN_YEAR: '2025', SMST_GBCD: '2', EFLN_CD: 'A01', EFLN_NM: '성적장학금', PAYM_ETRNCF: '0', PAYM_TUTF: '1200000', TOTAL_PAYM_AMT: '1,200,000', PAYM_DT: '2025-08-20', NOTE: '' },
+        { EFLN_YEAR: '2026', SMST_GBCD: '1', EFLN_NM: '국가장학금 &amp; 교내', TOTAL_PAYM_AMT: '500000', PAYM_DT: '20260301', NOTE: '1차' },
+      ] });
+    };
+    const sch = await HsctisScraperService.getScholarships();
+    assert.strictEqual(schSent.svc, 'ue61_0261006');
+    assert.strictEqual(schSent.vars.SYSTEM_MENU_CD, '2066');
+    assert.deepStrictEqual(schSent.ti.map(t => t.sqlId), ['kr.co.codefarm.svcm.ue.ue61_0261006.select']);
+    assert.deepStrictEqual(sch, [
+      { year: '2026', semester: '1', code: '', name: '국가장학금 & 교내', entranceFee: 0, tuition: 0, amount: 500000, paidDate: '2026-03-01', note: '1차' },
+      { year: '2025', semester: '2', code: 'A01', name: '성적장학금', entranceFee: 0, tuition: 1200000, amount: 1200000, paidDate: '2025-08-20', note: '' },
+    ]);
+    assert.deepStrictEqual(HsctisScraperService.parseScholarshipData(ok({})), []);
+
+    // 학사 동기화에서는 아직 부르지 않음
+    const calls = [];
+    NexacroClient.postService = async (svc) => { calls.push(svc); return ok({}); };
+    await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
+    assert.ok(!calls.includes('ur61_0261002') && !calls.includes('ue61_0261006'), '데이터 수집은 연결하지 않음');
+  } finally {
+    NexacroClient.postService = origPost;
+  }
+  console.log('  -> Test 48 Tuition & scholarships PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (47/47)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (48/48)');
 console.log('======================================================\n');
 
 

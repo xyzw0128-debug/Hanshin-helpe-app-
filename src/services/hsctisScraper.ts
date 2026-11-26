@@ -8,6 +8,9 @@ import {
   ChapelInfo,
   ChapelSeat,
   ApplicationPeriod,
+  TuitionInfo,
+  TuitionPayment,
+  ScholarshipPayment,
 } from '../types';
 import {
   NexacroClient,
@@ -32,6 +35,18 @@ function safeBtoa(str: string): string {
     return typeof Buffer !== 'undefined' ? Buffer.from(str).toString('base64') : btoa(str);
   }
 }
+
+const cleanCell = (v: unknown) => unescapeXml(String(v ?? '')).trim();
+/** "1,234,000" · "1234000.0" → 1234000 (없으면 0) */
+const toAmount = (v: unknown) => {
+  const n = Number(String(v ?? '').replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(n) ? Math.round(n) : 0;
+};
+/** "20260215" · "2026-02-15" · "2026.02.15" → "2026-02-15" */
+const toIsoDate = (v: unknown) => {
+  const d = String(v ?? '').replace(/\D/g, '');
+  return d.length >= 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : '';
+};
 
 function parseCredits(pntStr: any): number {
   if (pntStr === undefined || pntStr === null) return 0;
@@ -65,6 +80,9 @@ const MENU_GRADES = '1487'; // 전체성적조회 (um72_0272005_m)
 const MENU_TIMETABLE = '2430'; // 수강신청및시간표조회 (ul72_0272017_m)
 const MENU_GRADUATION = '1486'; // 교양및전공필수이수현황 (um72_0272004_m)
 const MENU_CHAPEL = '1474'; // 채플좌석조회 (ul72_0272013_m)
+const MENU_TUITION = '1919'; // 등록금납부결과 (ur61_0261002_m)
+const MENU_SCHOLARSHIP = '2066'; // 장학수혜내역 (ue61_0261006_m)
+const ORGN_UNDERGRAD = '30'; // 소속구분: 학부 (/cs/init WORK_ORGN_GBCD)
 
 /**
  * 현재 조회할 학년도/학기 (1월은 전년도 2학기, 2~7월 1학기, 8~12월 2학기)
@@ -370,6 +388,100 @@ export class HsctisScraperService {
 
     // 수강 여부 행이 없어도 좌석이 배정돼 있으면 수강 중으로 본다
     return { year, semester, enrolled: cnt > 0 || seats.length > 0, seats };
+  }
+
+  /**
+   * 등록금 납부 결과 (1919). 화면처럼 조회 기간(select_dt → DT_YN)을 먼저 확인하고, 기간이 아니면 조회하지 않는다.
+   * 아직 학사 동기화에서 부르지 않음.
+   * 소속구분(ORGN_GBCD): 화면은 /cs/init의 WORK_ORGN_GBCD를 보내며 학부생은 '30'(2026-11-26 확인).
+   * 빈 값을 보내면 오류 없이 0행이 오므로 반드시 넣어야 한다
+   */
+  public static async getTuitionPayments(userId?: string, orgnGbcd = ORGN_UNDERGRAD): Promise<TuitionInfo> {
+    const activeUser = userId || HsctisAuthService.getLoggedInUser();
+    const dt = await this.callMenuService(
+      'ur61_0261002',
+      MENU_TUITION,
+      [{ id: 'select_dt', recvDataset: 'ds_dtYn', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select_dt', fileOptions: null }],
+      {}
+    );
+    const dtRow = Object.values(dt.datasets || {}).find(r => r.length > 0 && 'DT_YN' in r[0]);
+    if (!dtRow || String(dtRow[0].DT_YN) !== '1') return { available: false, payments: [] };
+
+    const result = await this.callMenuService(
+      'ur61_0261002',
+      MENU_TUITION,
+      [{ id: 'select', recvDataset: 'ds_pmnt', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select', fileOptions: null }],
+      {
+        crypto_STD_NO: safeBtoa(activeUser),
+        crypto_SBJT_CD: safeBtoa('000001'),
+        crypto_ORGN_GBCD: safeBtoa(orgnGbcd),
+        crypto_SYSTEM_ID: safeBtoa(activeUser),
+        crypto_AUTH_APPL_YN: safeBtoa('0'),
+      }
+    );
+    return { available: true, payments: this.parseTuitionData(result) };
+  }
+
+  /** 납부 결과 → 금액 항목 전부 (이름·학번·학과명 열은 버림) */
+  public static parseTuitionData(result: NexacroResult): TuitionPayment[] {
+    const rows = Object.values(result.datasets || {}).find(r => r.length > 0 && 'REGI_YEAR' in r[0]) || [];
+    return rows
+      .map(r => ({
+        year: cleanCell(r.REGI_YEAR),
+        semester: cleanCell(r.REGI_SMST_GBCD),
+        paidDate: toIsoDate(r.PMNT_DT),
+        regiKindCode: cleanCell(r.REGI_KN_GBCD),
+        gradeCode: cleanCell(r.REGI_GRADE_GBCD),
+        entranceFee: toAmount(r.SUM_ETRNCF),
+        tuition: toAmount(r.SUM_TUTF),
+        deptFee: toAmount(r.STD_ASSC_AMT),
+        studentUnionFee: toAmount(r.GNR_STD_ASSC_AMT),
+        orientationFee: toAmount(r.OT_AMT),
+        alumniFee: toAmount(r.DONGMOON_AMT),
+        innerScholarship: toAmount(r.SCGR_SCHLSHIP_AMT),
+        outerScholarship: toAmount(r.SUBR_SCHLSHIP_AMT),
+        scholarship: toAmount(r.SUM_SCHLSHIP_AMT),
+        freeAmount: toAmount(r.SUM_FREE_AMT),
+        registrationAmount: toAmount(r.REGI_AMT),
+        paid: toAmount(r.PMNT_AMT),
+      }))
+      .filter(p => p.year)
+      .sort((a, b) => (b.year + b.semester).localeCompare(a.year + a.semester));
+  }
+
+  /** 장학금 수혜 내역 (2066). 화면도 조건 없이 조회함(열: EFLN_YEAR, SMST_GBCD, EFLN_NM, TOTAL_PAYM_AMT, PAYM_DT …). 아직 학사 동기화에서 부르지 않음 */
+  public static async getScholarships(): Promise<ScholarshipPayment[]> {
+    const result = await this.callMenuService(
+      'ue61_0261006',
+      MENU_SCHOLARSHIP,
+      [{ id: 'select', recvDataset: 'ds_eflnPaym', sqlId: 'kr.co.codefarm.svcm.ue.ue61_0261006.select', fileOptions: null }],
+      {}
+    );
+    return this.parseScholarshipData(result);
+  }
+
+  /** 열 목록이 화면 소스에 없어(서버가 정함) 후보 열 이름 중 있는 것을 쓴다 */
+  public static parseScholarshipData(result: NexacroResult): ScholarshipPayment[] {
+    const pick = (r: Record<string, string>, keys: string[]) => {
+      for (const k of keys) if (k in r && String(r[k] ?? '').trim() !== '') return String(r[k]);
+      return '';
+    };
+    const rows =
+      Object.values(result.datasets || {}).find(r => r.length > 0 && ('EFLN_NM' in r[0] || 'TOTAL_PAYM_AMT' in r[0])) || [];
+    return rows
+      .map(r => ({
+        year: cleanCell(pick(r, ['EFLN_YEAR', 'SHYR', 'YEAR'])),
+        semester: cleanCell(pick(r, ['SMST_GBCD', 'EFLN_SMST_GBCD', 'SMST'])),
+        code: cleanCell(pick(r, ['EFLN_CD'])),
+        name: cleanCell(pick(r, ['EFLN_NM', 'SCHLSHIP_NM'])),
+        entranceFee: toAmount(pick(r, ['PAYM_ETRNCF'])),
+        tuition: toAmount(pick(r, ['PAYM_TUTF'])),
+        amount: toAmount(pick(r, ['TOTAL_PAYM_AMT', 'PAYM_AMT', 'SCHLSHIP_AMT'])),
+        paidDate: toIsoDate(pick(r, ['PAYM_DT'])),
+        note: cleanCell(pick(r, ['NOTE'])),
+      }))
+      .filter(p => p.name || p.amount)
+      .sort((a, b) => (b.year + b.semester + b.paidDate).localeCompare(a.year + a.semester + a.paidDate));
   }
 
   /**

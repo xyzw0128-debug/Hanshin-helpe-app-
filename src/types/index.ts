@@ -224,6 +224,48 @@ export interface ApplicationPeriod {
   endDateFixed: boolean; // 종료일이 시작일보다 앞서 해를 고쳤음
 }
 
+/**
+ * 등록금 납부 결과 한 학기 (종합정보 1919, ur61_0261002). 금액은 원 단위.
+ * 항목 이름은 실제 화면 표 머리글 기준 (등록학기·납부일자·등록종류·입학금·수업료·학과회비·학생회비·O/T비·동문회비·교내장학·교외장학·납부액)
+ */
+export interface TuitionPayment {
+  year: string;
+  semester: string; // REGI_SMST_GBCD
+  paidDate: string; // PMNT_DT 납부일자 "YYYY-MM-DD" (없으면 "")
+  regiKindCode: string; // REGI_KN_GBCD 등록종류 코드 (화면은 공통코드 ds_000082로 이름 표시, 코드표 미확인)
+  gradeCode: string; // REGI_GRADE_GBCD 등록 학년
+  entranceFee: number; // SUM_ETRNCF 입학금
+  tuition: number; // SUM_TUTF 수업료
+  deptFee: number; // STD_ASSC_AMT 학과회비
+  studentUnionFee: number; // GNR_STD_ASSC_AMT 학생회비
+  orientationFee: number; // OT_AMT O/T비
+  alumniFee: number; // DONGMOON_AMT 동문회비
+  innerScholarship: number; // SCGR_SCHLSHIP_AMT 교내장학
+  outerScholarship: number; // SUBR_SCHLSHIP_AMT 교외장학
+  scholarship: number; // SUM_SCHLSHIP_AMT 장학 합계 (화면에는 없는 열)
+  freeAmount: number; // SUM_FREE_AMT 감면 합계 (화면에는 없는 열)
+  registrationAmount: number; // REGI_AMT 등록금액 (화면에는 없는 열, 뜻 미확인)
+  paid: number; // PMNT_AMT 납부액
+}
+
+export interface TuitionInfo {
+  available: boolean; // 납부결과 조회 기간인지 (DT_YN). false면 payments는 비어 있음
+  payments: TuitionPayment[];
+}
+
+/** 장학금 수혜 내역 한 건 (종합정보 2066, ue61_0261006). 화면 머리글: 학년도·학기·장학코드·장학명·지급입학금·지급수업료·장학금계·비고 */
+export interface ScholarshipPayment {
+  year: string;
+  semester: string;
+  code: string; // EFLN_CD 장학코드
+  name: string; // EFLN_NM 장학명
+  entranceFee: number; // PAYM_ETRNCF 지급입학금
+  tuition: number; // PAYM_TUTF 지급수업료
+  amount: number; // TOTAL_PAYM_AMT 장학금계
+  paidDate: string; // PAYM_DT "YYYY-MM-DD" (없으면 "")
+  note: string; // NOTE 비고
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
