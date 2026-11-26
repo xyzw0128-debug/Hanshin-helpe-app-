@@ -1,5 +1,8 @@
 import type { GradeSummary, GraduationDiagnosis, GraduationRequiredCourse, StudentRecord } from '../types';
 import { isSeasonalSemester } from './gradeChecks';
+import { EXTRA_CURRICULAR, GENERAL_REQUIRED_COURSES, MIN_REGISTERED_SEMESTERS, pickByYear, requiredCourseCount, type StudentContext } from '../data/academicRules';
+
+export { MIN_REGISTERED_SEMESTERS, type StudentContext };
 
 /**
  * 졸업 요건 점검: 기존 졸업진단(um72_0272004, 성적과 합산된 값)과 학적 요약으로 남은 요건을 정리. 새 요청 없음.
@@ -8,15 +11,6 @@ import { isSeasonalSemester } from './gradeChecks';
  * 규정 출처: 홈페이지 졸업 안내(P4935)·졸업학점 PDF — docs/research-2026-11.md. 화면 연결 전이라 아직 어디서도 부르지 않음.
  */
 
-export const MIN_REGISTERED_SEMESTERS = 8; // 조기졸업 예외
-export const EXTRA_CURRICULAR_POINTS = 300; // 비교과 마일리지 (2020학번~)
-export const EXTRA_CURRICULAR_SEMESTERS_OLD = 3; // 2017~2019학번: 비교과 이수 3학기 또는 300점
-
-export interface StudentContext {
-  admissionYear: number | null; // 학번 앞 4자리
-  transfer: boolean | null; // 편입생
-  theology: boolean | null; // 신학대학 소속
-}
 
 export function buildStudentContext(studentNo?: string | null, record?: StudentRecord | null): StudentContext {
   const y = /^(\d{4})/.exec(String(studentNo || '').trim());
@@ -54,7 +48,7 @@ function courseApplies(note: string, ctx: StudentContext): boolean | null {
 }
 
 /** 비고 문구 → 필요 과목 수. 예: "신학대학 8개 과목, 그외대학 4개 과목(…일반편입생_신학대학 4개/그외대학 2개 과목)", "2016학번부터 4개 과목(편입생 2개 과목)" */
-function courseCount(note: string, ctx: StudentContext): number | null {
+function courseCount(note: string, ctx: StudentContext): number | null | undefined {
   const pick = (theo: string, other: string) =>
     ctx.theology === null ? (theo === other ? Number(theo) : null) : Number(ctx.theology ? theo : other);
   if (ctx.transfer) {
@@ -67,7 +61,7 @@ function courseCount(note: string, ctx: StudentContext): number | null {
   const split = /신학대학\s*(\d+)개[^,]*,\s*그외대학\s*(\d+)개/.exec(main);
   if (split) return pick(split[1], split[2]);
   const n = /(\d+)개\s*과목/.exec(main);
-  return n ? Number(n[1]) : 1;
+  return n ? Number(n[1]) : undefined; // 비고에 과목 수가 없음
 }
 
 export function checkRequiredCourses(courses: GraduationRequiredCourse[] | undefined, ctx: StudentContext): RequiredCourseStatus[] {
@@ -77,8 +71,19 @@ export function checkRequiredCourses(courses: GraduationRequiredCourse[] | undef
       // 주전공필수는 과목 코드가 이름 자리에 오고 비고에 과목명이 옴 (예: SG401 / 졸업논문)
       const isMajor = /전공/.test(c.category);
       const name = isMajor && c.note && /^[A-Z]{1,4}\d{2,}/.test(c.name) ? `${c.note} (${c.name})` : c.name;
-      const applies = isMajor ? true : courseApplies(c.note, ctx);
-      const count = isMajor ? 1 : courseCount(c.note, ctx);
+      let applies = isMajor ? true : courseApplies(c.note, ctx);
+      let count = isMajor ? 1 : courseCount(c.note, ctx);
+      // 비고로 판단하지 못하면 홈페이지 교양필수 표(academicRules)로 보충. 표에도 없는 과목이면 1과목
+      if (!isMajor && (applies === null || count == null)) {
+        const inTable = GENERAL_REQUIRED_COURSES.some(r => r.name === c.name);
+        const fromTable = requiredCourseCount(c.name, ctx);
+        if (applies === null && fromTable !== null) applies = fromTable > 0;
+        if (count == null) {
+          if (fromTable !== null && fromTable > 0) count = fromTable;
+          else if (count === undefined && (!inTable || fromTable === 0)) count = 1;
+          else count = null; // 비고가 모호하거나(대학별 수가 다른데 소속 모름) 표로도 판단 불가
+        }
+      }
       const known = applies === true && count !== null && c.completedCount !== null;
       return {
         name,
@@ -106,13 +111,12 @@ export function checkExtraCurricular(courses: GraduationRequiredCourse[] | undef
   const m = /(?:(\d+)\s*학기)?\s*([\d.]+)?/.exec(row?.earned || '');
   const semesters = m?.[1] ? Number(m[1]) : row ? 0 : null;
   const points = m?.[2] ? Number(m[2]) : row ? 0 : null;
-  let applies: boolean | null =
-    ctx.admissionYear === null ? null : ctx.admissionYear >= 2017;
+  const rule = pickByYear(EXTRA_CURRICULAR, ctx.admissionYear);
+  let applies: boolean | null = ctx.admissionYear === null ? null : !!rule;
   if (ctx.transfer) applies = false; // 편입 등 예외
   if (!row || applies !== true) return { applies: row ? applies : null, semesters, points, met: null, pointsLeft: null };
-  const pointsMet = (points || 0) >= EXTRA_CURRICULAR_POINTS;
-  const met = ctx.admissionYear! >= 2020 ? pointsMet : pointsMet || (semesters || 0) >= EXTRA_CURRICULAR_SEMESTERS_OLD;
-  return { applies, semesters, points, met, pointsLeft: Math.max(0, EXTRA_CURRICULAR_POINTS - (points || 0)) };
+  const met = (points || 0) >= rule.points || (rule.semesters !== null && (semesters || 0) >= rule.semesters);
+  return { applies, semesters, points, met, pointsLeft: Math.max(0, rule.points - (points || 0)) };
 }
 
 export interface CreditArea {

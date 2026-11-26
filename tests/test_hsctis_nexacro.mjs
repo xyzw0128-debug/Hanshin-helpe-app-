@@ -3224,7 +3224,9 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
 
   // 평점 기준
   const st = gc.checkGpaStanding(summary, { completedSemesters: 6 });
-  assert.deepStrictEqual(st, { gpa: 2.6, transferEligible: true, earlyGraduation: { minGpa: 4.2, gpaOk: false, inWindow: true } });
+  assert.deepStrictEqual(st, { gpa: 2.6, transferEligible: true, earlyGraduation: { allowed: null, minGpa: 4.2, gpaOk: false, inWindow: true } });
+  assert.strictEqual(gc.checkGpaStanding(summary, { completedSemesters: 6, admissionType: '일반편입' }).earlyGraduation.allowed, false, '편입학자는 조기졸업 불가');
+  assert.strictEqual(gc.checkGpaStanding({ ...summary, totalGpa: 4.1 }, null, 2015).earlyGraduation.minGpa, 4.0, '2015년도 이전 입학(2015 포함)');
   assert.strictEqual(gc.checkGpaStanding({ ...summary, totalGpa: 4.1 }, null, 2014).earlyGraduation.gpaOk, true, '2015 이전 입학은 4.0');
   assert.strictEqual(gc.checkGpaStanding(summary).earlyGraduation.inWindow, null);
 
@@ -3313,8 +3315,71 @@ console.log('\nTest 51: Graduation review...');
   console.log('  -> Test 51 Graduation review PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 52: 학사 규정 고정 데이터 — 학번 구간별 기준, 학생별 기준, 교양필수 표, 원문 주소
+// -------------------------------------------------------------
+console.log('\nTest 52: Academic rules by admission year...');
+{
+  const ar = await import('../src/data/academicRules.ts');
+  const gr = await import('../src/utils/graduationCheck.ts');
+
+  // 학번 구간 경계
+  assert.deepStrictEqual([2014, 2015, 2026].map(y => ar.pickByYear(ar.GRADUATION_CREDITS, y)), [140, 130, 130]);
+  assert.deepStrictEqual([2016, 2017, 2022, 2023, 2026].map(y => ar.pickByYear(ar.GENERAL_CREDITS, y).max), [45, 49, 49, 45, 45]);
+  assert.strictEqual(ar.pickByYear(ar.GENERAL_CREDITS, null), null);
+  assert.strictEqual(ar.pickByYear(ar.EXTRA_CURRICULAR, 2016), null, '2016학번까지 비교과 졸업인증 없음');
+  assert.deepStrictEqual(ar.pickByYear(ar.EXTRA_CURRICULAR, 2018), { points: 300, semesters: 3 });
+  assert.ok(ar.pickByYear(ar.GRADUATION_CREDIT_PDFS, 2021).includes('2019~2022'));
+  assert.ok(ar.pickByYear(ar.GRADUATION_CREDIT_PDFS, 2026).includes('2023~2025'), '2026학번은 마지막 구간 적용');
+
+  // 2017학번부터 매년 모든 학번 기준이 비지 않음
+  for (let y = 2017; y <= 2026; y++) {
+    const r = ar.rulesFor({ admissionYear: y, transfer: false, theology: false });
+    assert.ok(r.graduationCredits && r.generalCredits && r.graduationCreditPdf && r.extraCurricular && r.earlyGraduation.minGpa, `${y}학번 기준`);
+  }
+  assert.deepStrictEqual(ar.rulesFor({ admissionYear: 2015, transfer: true, theology: false }), {
+    graduationCredits: 130, generalCredits: { min: 35, max: 45 }, graduationCreditPdf: ar.pickByYear(ar.GRADUATION_CREDIT_PDFS, 2015),
+    extraCurricular: null, earlyGraduation: { allowed: false, minGpa: 4.0 }, deptTransferMinSemesters: 1, generalLeaveMax: 3,
+  });
+  const unknown = ar.rulesFor({ admissionYear: null, transfer: null, theology: null });
+  assert.deepStrictEqual([unknown.graduationCredits, unknown.earlyGraduation.allowed, unknown.generalLeaveMax], [null, null, null]);
+
+  // 교양필수 표
+  const ctx = (admissionYear, transfer, theology) => ({ admissionYear, transfer, theology });
+  assert.strictEqual(ar.requiredCourseCount('채플', ctx(2024, false, false)), 4);
+  assert.strictEqual(ar.requiredCourseCount('채플', ctx(2024, false, true)), 8);
+  assert.strictEqual(ar.requiredCourseCount('채플', ctx(2024, true, true)), 4);
+  assert.strictEqual(ar.requiredCourseCount('채플', ctx(2024, false, null)), null, '소속을 모르면 판단 보류');
+  assert.strictEqual(ar.requiredCourseCount('진로와상담', ctx(2015, false, false)), 0);
+  assert.strictEqual(ar.requiredCourseCount('진로와상담', ctx(2016, true, false)), 2);
+  assert.strictEqual(ar.requiredCourseCount('글쓰기의기초', ctx(2023, true, false)), 0, '편입생 면제');
+  assert.strictEqual(ar.requiredCourseCount('글쓰기의기초', ctx(null, false, false)), null);
+  assert.strictEqual(ar.requiredCourseCount('성서입문', ctx(2020, false, false)), 0);
+  assert.strictEqual(ar.requiredCourseCount('없는과목', ctx(2020, false, false)), null);
+
+  // 비고를 해석하지 못하면 표로 보충 (비고가 비어 있는 채플)
+  const st = gr.checkRequiredCourses([{ name: '채플', category: '교양필수', completedCount: 1, earned: '', unit: '과목', note: '' }], ctx(2024, false, true));
+  assert.deepStrictEqual([st[0].applies, st[0].requiredCount, st[0].remaining], [true, 8, 7], '비고에 과목 수가 없으면 표(신학대학 8과목)로');
+  const st3 = gr.checkRequiredCourses([{ name: '채플', category: '교양필수', completedCount: 1, earned: '', unit: '과목', note: '' }], ctx(2024, false, null));
+  assert.deepStrictEqual([st3[0].applies, st3[0].remaining], [null, null], '소속을 모르면 보류');
+  const st4 = gr.checkRequiredCourses([{ name: '새교양필수', category: '교양필수', completedCount: 0, earned: '', unit: '과목', note: '' }], ctx(2024, false, false));
+  assert.deepStrictEqual([st4[0].applies, st4[0].requiredCount, st4[0].remaining], [true, 1, 1], '표에 없는 과목은 1과목');
+  const st2 = gr.checkRequiredCourses([{ name: '진로와상담', category: '교양필수', completedCount: 1, earned: '', unit: '과목', note: '2016학번부터 4개 과목(편입생 2개 과목)' }], ctx(null, false, false));
+  assert.deepStrictEqual([st2[0].applies, st2[0].remaining], [null, null], '학번을 모르면 표로도 판단 보류');
+
+  // 주제별 안내: 모두 홈페이지 원문 주소와 요약이 있음
+  assert.strictEqual(ar.RULE_TOPICS.length, 11);
+  assert.strictEqual(new Set(ar.RULE_TOPICS.map(t => t.id)).size, 11);
+  for (const t of ar.RULE_TOPICS) {
+    assert.ok(/^https:\/\/www\.hs\.ac\.kr\/kor\/49\d\d\/subview\.do$/.test(t.url), t.id);
+    assert.ok(t.points.length >= 2 && t.regulation, t.id);
+  }
+  assert.ok(ar.RULES_DISCLAIMER.includes('교무팀'));
+  console.log('  -> Test 52 Academic rules PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (51/51)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (52/52)');
 console.log('======================================================\n');
 
 

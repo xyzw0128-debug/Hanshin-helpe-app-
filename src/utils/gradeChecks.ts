@@ -1,26 +1,19 @@
 import type { GradeSubject, GradeSummary, SemesterGrade, StudentRecord } from '../types';
+import { ACADEMIC_WARNING, DEPT_TRANSFER, EARLY_GRADUATION_MIN_GPA, RETAKE, SEASONAL, pickByYear } from '../data/academicRules';
 
 /**
  * 기존 성적 데이터(um72_0272005)로 하는 학사 규정 점검. 새 요청 없음.
- * 규정 출처: 홈페이지 학사안내(재수강 4915, 학사경고 4920, 계절학기 4921, 조기졸업 4937, 전과 4924) — docs/research-2026-11.md
- * 화면 연결 전이라 아직 어디서도 부르지 않음.
+ * 기준값은 src/data/academicRules.ts (홈페이지 학사안내 기준). 화면 연결 전이라 아직 어디서도 부르지 않음.
  */
 
-/** 재수강 가능 성적 (C+ 이하) */
-export const RETAKE_ELIGIBLE_GRADES = ['C+', 'C0', 'C', 'D+', 'D0', 'D', 'F'];
-/** 동일 과목 재수강 횟수 한도 (필수과목은 예외) */
-export const RETAKE_MAX_TIMES = 2;
-/** 재수강 시 받을 수 있는 최고 성적 */
-export const RETAKE_GRADE_CAP = 'A0';
-/** 학기 최초평점평균이 이 값 미만이면 학사경고 */
-export const WARNING_GPA = 1.5;
-/** 연속 학사경고 이 횟수면 제적 */
-export const DISMISSAL_CONSECUTIVE = 3;
-export const TRANSFER_MIN_GPA = 2.5;
-export const EARLY_GRADUATION_MIN_GPA = 4.2;
-export const EARLY_GRADUATION_MIN_GPA_OLD = 4.0; // 2015학년도 이전 입학
-export const SEASONAL_TERM_LIMIT = 6;
-export const SEASONAL_TOTAL_LIMIT = 21;
+export const RETAKE_ELIGIBLE_GRADES = RETAKE.eligibleGrades;
+export const RETAKE_MAX_TIMES = RETAKE.maxTimes;
+export const RETAKE_GRADE_CAP = RETAKE.gradeCap;
+export const WARNING_GPA = ACADEMIC_WARNING.gpaBelow;
+export const DISMISSAL_CONSECUTIVE = ACADEMIC_WARNING.dismissalConsecutive;
+export const TRANSFER_MIN_GPA = DEPT_TRANSFER.minGpa;
+export const SEASONAL_TERM_LIMIT = SEASONAL.termMax;
+export const SEASONAL_TOTAL_LIMIT = SEASONAL.totalMax;
 
 /**
  * 계절학기 판별. 정규학기는 SMST_GBCD 1·2, 이름 "2024-1학기"(2026-10 HAR). 계절학기 코드·이름은 실제 데이터로
@@ -116,25 +109,27 @@ export interface GpaStanding {
   gpa: number; // 누적 평점(성적조회 총평점)
   transferEligible: boolean; // 전과 평점 기준(2.5) 충족. 전입학과 전공 2과목 이수로도 가능
   earlyGraduation: {
+    allowed: boolean | null; // 편입학자는 조기졸업 불가. 입학구분을 모르면 null
     minGpa: number;
     gpaOk: boolean;
     inWindow: boolean | null; // 6~7학기 차인지. 이수 학기를 모르면 null
   };
 }
 
-/** 평점 기준 점검. admissionYear를 주면 2015 이전 입학의 조기졸업 기준(4.0)을 씀 */
+/** 평점 기준 점검. admissionYear를 주면 2015년도 이전 입학의 조기졸업 기준(4.0)을 씀 (모르면 4.2) */
 export function checkGpaStanding(
   summary: GradeSummary | null | undefined,
   record?: StudentRecord | null,
   admissionYear?: number
 ): GpaStanding {
   const gpa = Number(summary?.totalGpa) || 0;
-  const minGpa = admissionYear && admissionYear < 2015 ? EARLY_GRADUATION_MIN_GPA_OLD : EARLY_GRADUATION_MIN_GPA;
+  const minGpa = pickByYear(EARLY_GRADUATION_MIN_GPA, admissionYear) ?? pickByYear(EARLY_GRADUATION_MIN_GPA, 9999)!;
   const completed = record?.completedSemesters || 0;
   return {
     gpa,
     transferEligible: gpa >= TRANSFER_MIN_GPA,
     earlyGraduation: {
+      allowed: record?.admissionType ? !/편입/.test(record.admissionType) : null,
       minGpa,
       gpaOk: gpa >= minGpa,
       // 6학기 또는 7학기 이수 후 조기졸업 → 현재 이수 학기 5~7이면 대상 시기
@@ -165,6 +160,6 @@ export function summarizeSeasonal(
     terms,
     totalCredits,
     remaining: Math.max(0, SEASONAL_TOTAL_LIMIT - totalCredits),
-    eligible: completed > 0 ? completed >= 2 : null,
+    eligible: completed > 0 ? completed >= SEASONAL.minCompletedSemesters : null,
   };
 }
