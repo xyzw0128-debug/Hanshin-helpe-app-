@@ -2597,7 +2597,7 @@ console.log('\nTest 43: HSCTIS service calls skip /cs/init (fallback on error)..
     await HsctisScraperService.getAllAcademicData('202400001');
     assert.deepStrictEqual(log.filter(l => l.startsWith('init')), [], '정상 응답이면 /cs/init을 보내지 않음');
     assert.deepStrictEqual(log.filter(l => l.startsWith('post')).sort(),
-      ['post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005']);
+      ['post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005']);
 
     // 실패 코드: 해당 메뉴만 초기화하고 1회만 재시도
     log.length = 0;
@@ -2650,11 +2650,11 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
   try {
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
 
-    // 세션이 살아 있으면 강제 로그인 없이 조회 3건
+    // 세션이 살아 있으면 강제 로그인 없이 조회 4건
     NexacroClient.postService = async () => { posts++; return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false], '세션 재사용: force 로그인 없음');
-    assert.strictEqual(posts, 3);
+    assert.strictEqual(posts, 4, '성적·시간표·졸업진단·채플');
 
     // 첫 조회가 로그인 페이지(만료)면 강제 로그인 후 한 번만 재시도
     logins.length = 0; posts = 0;
@@ -2668,7 +2668,7 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
-    assert.strictEqual(posts, 6, '만료 3건 + 재시도 3건');
+    assert.strictEqual(posts, 8, '만료 4건 + 재시도 4건');
 
     // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
     logins.length = 0;
@@ -2683,8 +2683,60 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
   console.log('  -> Test 44 Academic session reuse PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 45: 채플 좌석 (ul72_0272013, 메뉴 1474) 요청·파싱
+// -------------------------------------------------------------
+console.log('\nTest 45: Chapel seat request & parsing...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { NexacroClient, parseDatasets } = await import('../src/services/nexacroClient.js');
+  const origPost = NexacroClient.postService;
+  // 실제 응답 형식(XML, output1=수강 여부, output2=좌석)을 본뜬 샘플 (값은 가짜)
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Root xmlns="http://www.nexacroplatform.com/platform/dataset">
+<Parameters><Parameter id="ErrorCode" type="int">0</Parameter><Parameter id="ErrorMsg" type="string">정상</Parameter></Parameters>
+<Dataset id="output1"><ColumnInfo><Column id="CNT" type="string" size="256"/></ColumnInfo><Rows><Row><Col id="CNT">1</Col></Row></Rows></Dataset>
+<Dataset id="output2"><ColumnInfo><Column id="SHYR" type="string" size="256"/><Column id="SMST_GBCD" type="string" size="256"/><Column id="SEAT_CD" type="string" size="256"/><Column id="SEAT_NM" type="string" size="256"/><Column id="FLOOR" type="string" size="256"/><Column id="COURSE_NM" type="string" size="256"/><Column id="CLAS" type="string" size="256"/><Column id="LESS_DYWEK_GBNM" type="string" size="256"/><Column id="TEHIN_GBNM" type="string" size="256"/><Column id="NOTE" type="string" size="256"/></ColumnInfo>
+<Rows><Row><Col id="SHYR">2026</Col><Col id="SMST_GBCD">2</Col><Col id="SEAT_CD">B12</Col><Col id="SEAT_NM">B-12</Col><Col id="FLOOR">2층</Col><Col id="COURSE_NM">채플</Col><Col id="CLAS">03</Col><Col id="LESS_DYWEK_GBNM">수</Col><Col id="TEHIN_GBNM">재학</Col><Col id="NOTE"></Col></Row></Rows></Dataset>
+</Root>`;
+  try {
+    let sent = null;
+    NexacroClient.postService = async (svc, opts) => { sent = { svc, vars: opts.variables }; return parseDatasets(xml); };
+    const info = await HsctisScraperService.getChapelSeat('2026', '2');
+    assert.strictEqual(sent.svc, 'ul72_0272013');
+    assert.strictEqual(sent.vars.SYSTEM_MENU_CD, '1474');
+    assert.strictEqual(sent.vars.crypto_SHYR, Buffer.from('2026').toString('base64'));
+    assert.strictEqual(sent.vars.crypto_SMST_GBCD, Buffer.from('2').toString('base64'));
+    assert.ok(!('crypto_STD_NO' in sent.vars), '학번은 보내지 않음(세션 기준)');
+    assert.deepStrictEqual(JSON.parse(sent.vars.TRANS_INFO).map(t => t.id), ['selectAtnlc', 'select'], '한 요청으로 묶음');
+    assert.strictEqual(info.enrolled, true);
+    assert.strictEqual(info.seats.length, 1);
+    assert.deepStrictEqual(
+      { seat: info.seats[0].seatName, floor: info.seats[0].floor, day: info.seats[0].dayOfWeek, cls: info.seats[0].classNo },
+      { seat: 'B-12', floor: '2층', day: '수', cls: '03' }
+    );
+
+    // 미수강: CNT 0, 좌석 없음
+    const none = HsctisScraperService.parseChapelData(
+      { parameters: {}, datasets: { output1: [{ CNT: '0' }], output2: [] }, errorCode: '0', errorMsg: '' }, '2026', '2');
+    assert.deepStrictEqual(none, { year: '2026', semester: '2', enrolled: false, seats: [] });
+
+    // 채플 조회가 실패해도 나머지 학사 데이터는 갱신
+    NexacroClient.postService = async (svc) => {
+      if (svc === 'ul72_0272013') throw new Error('network');
+      return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    const data = await HsctisScraperService.getAllAcademicData('202400001').catch(e => e);
+    // 다른 조회도 빈 데이터라 '전부 실패' 오류가 날 수 있으나, 채플 실패가 세션 오류로 오인되지는 않아야 함
+    assert.ok(!HsctisScraperService.isSessionError(data));
+  } finally {
+    NexacroClient.postService = origPost;
+  }
+  console.log('  -> Test 45 Chapel seat PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (44/44)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (45/45)');
 console.log('======================================================\n');
 
 

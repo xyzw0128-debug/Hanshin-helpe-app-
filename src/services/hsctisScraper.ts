@@ -5,6 +5,8 @@ import {
   GradeSubject,
   TimetableItem,
   GraduationDiagnosis,
+  ChapelInfo,
+  ChapelSeat,
 } from '../types';
 import {
   NexacroClient,
@@ -60,6 +62,7 @@ const DAY_NAMES = ['', '월', '화', '수', '목', '금', '토'];
 const MENU_GRADES = '1487'; // 전체성적조회 (um72_0272005_m)
 const MENU_TIMETABLE = '2430'; // 수강신청및시간표조회 (ul72_0272017_m)
 const MENU_GRADUATION = '1486'; // 교양및전공필수이수현황 (um72_0272004_m)
+const MENU_CHAPEL = '1474'; // 채플좌석조회 (ul72_0272013_m)
 
 /**
  * 현재 조회할 학년도/학기 (1월은 전년도 2학기, 2~7월 1학기, 8~12월 2학기)
@@ -325,19 +328,64 @@ export class HsctisScraperService {
   }
 
   /**
+   * 4. 채플 좌석 조회 (ul72_0272013)
+   * 사이트는 수강 여부(selectAtnlc)를 먼저 보고 좌석(select)을 따로 부르지만, 같은 서비스라 한 요청으로 묶는다.
+   * 학번은 보내지 않음(세션 기준). 학년도·학기만 crypto_ 변수로 보냄
+   */
+  public static async getChapelSeat(year?: string, semester?: string): Promise<ChapelInfo> {
+    const term = resolveCurrentTerm(year, semester);
+    const transInfo = [
+      { id: 'selectAtnlc', recvDataset: 'ds_chapel', sqlId: 'kr.co.codefarm.svcm.ul.ul72_0272013.selectAtnlc', fileOptions: null },
+      { id: 'select', recvDataset: 'ds_chapelSeatAsig', sqlId: 'kr.co.codefarm.svcm.ul.ul72_0272013.select', fileOptions: null },
+    ];
+    const result = await this.callMenuService('ul72_0272013', MENU_CHAPEL, transInfo, {
+      crypto_SHYR: safeBtoa(term.year),
+      crypto_SMST_GBCD: safeBtoa(term.semester),
+    });
+    return this.parseChapelData(result, term.year, term.semester);
+  }
+
+  /** 데이터셋 이름(output1/ds_chapel 등)에 기대지 않고 열 이름으로 수강 여부·좌석 목록을 찾는다 */
+  public static parseChapelData(result: NexacroResult, year: string, semester: string): ChapelInfo {
+    const sets = Object.values(result.datasets || {});
+    const seatRows = sets.find(rows => rows.length > 0 && ('SEAT_NM' in rows[0] || 'SEAT_CD' in rows[0])) || [];
+    const cntRows = sets.find(rows => rows.length > 0 && 'CNT' in rows[0] && !('SEAT_NM' in rows[0]));
+    const cnt = cntRows ? Number(cntRows[0].CNT) || 0 : 0;
+    const val = (r: Record<string, string>, k: string) => unescapeXml(String(r[k] ?? '')).trim();
+
+    const seats: ChapelSeat[] = seatRows.map(r => ({
+      year: val(r, 'SHYR') || year,
+      semester: val(r, 'SMST_GBCD') || semester,
+      seatCode: val(r, 'SEAT_CD'),
+      seatName: val(r, 'SEAT_NM'),
+      floor: val(r, 'FLOOR'),
+      courseName: val(r, 'COURSE_NM'),
+      classNo: val(r, 'CLAS'),
+      dayOfWeek: val(r, 'LESS_DYWEK_GBNM'),
+      timeLabel: val(r, 'TEHIN_GBNM'),
+      note: val(r, 'NOTE'),
+    }));
+
+    // 수강 여부 행이 없어도 좌석이 배정돼 있으면 수강 중으로 본다
+    return { year, semester, enrolled: cnt > 0 || seats.length > 0, seats };
+  }
+
+  /**
    * 종합정보 전체 학사 데이터 조회 및 통합 (3개 서비스 병렬, /cs/init 없이)
    */
   public static async getAllAcademicData(userId?: string): Promise<AcademicData> {
     const activeUser = userId || HsctisAuthService.getLoggedInUser();
 
-    const [gradesResult, timetableResult, graduationResult] = await Promise.allSettled([
+    // 채플은 부가 정보라 실패해도 나머지 갱신은 진행 (세션 만료만 위로 올림)
+    const [gradesResult, timetableResult, graduationResult, chapelResult] = await Promise.allSettled([
       this.getGrades(activeUser),
       this.getTimetable(activeUser),
       this.getGraduationDiagnosis(activeUser),
+      this.getChapelSeat(),
     ]);
 
     // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
-    for (const r of [gradesResult, timetableResult, graduationResult]) {
+    for (const r of [gradesResult, timetableResult, graduationResult, chapelResult]) {
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
 
@@ -352,6 +400,8 @@ export class HsctisScraperService {
     if (gradesResult.status === 'rejected') console.warn('Failed to fetch grades', gradesResult.reason);
     if (timetableResult.status === 'rejected') console.warn('Failed to fetch timetable', timetableResult.reason);
     if (graduationResult.status === 'rejected') console.warn('Failed to fetch graduation', graduationResult.reason);
+    if (chapelResult.status === 'rejected') console.warn('Failed to fetch chapel seat', chapelResult.reason);
+    const chapel = chapelResult.status === 'fulfilled' ? chapelResult.value : null;
 
     // 전부 실패한 경우 에러를 throw하여 기존 데이터 보존
     if (!gradeSummary && timetable.length === 0 && !graduation) {
@@ -371,6 +421,7 @@ export class HsctisScraperService {
       gradeSummary: gradeSummary || undefined,
       timetable: timetable || [],
       graduation: graduation || undefined,
+      chapel,
     };
   }
 

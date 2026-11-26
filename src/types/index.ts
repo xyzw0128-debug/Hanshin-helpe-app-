@@ -184,11 +184,33 @@ export interface GraduationDiagnosis {
   creditsComputed?: boolean; // 성적 데이터로 취득학점을 계산했는지 여부
 }
 
+/** 채플 좌석 (종합정보 1474 채플좌석조회, ul72_0272013) */
+export interface ChapelSeat {
+  year: string;
+  semester: string;
+  seatCode: string;
+  seatName: string;
+  floor: string;
+  courseName: string;
+  classNo: string;
+  dayOfWeek: string; // LESS_DYWEK_GBNM (예: 수)
+  timeLabel: string; // TEHIN_GBNM
+  note: string;
+}
+
+export interface ChapelInfo {
+  year: string;
+  semester: string;
+  enrolled: boolean; // 이번 학기 채플 수강신청 여부 (CNT > 0)
+  seats: ChapelSeat[];
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
   timetable: TimetableItem[];
   graduation: GraduationDiagnosis | null;
+  chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
 }
 
 export interface AppStateData {
