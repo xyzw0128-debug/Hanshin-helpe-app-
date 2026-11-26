@@ -266,12 +266,64 @@ export interface ScholarshipPayment {
   note: string; // NOTE 비고
 }
 
+/**
+ * 학적 요약 (종합정보 로그인 응답 /cs/init/user의 gds_sessionScope). 추가 요청 없음.
+ * 같은 응답의 전화번호·주소·생년월일·이메일은 저장하지 않는다
+ */
+export interface StudentRecord {
+  status: string; // SCRG_ST_GBNM 학적상태 (재학, 휴학 …)
+  statusCode: string; // SCRG_ST_GBCD (10 재학)
+  grade: string; // GRADE_GBCD 학년 ("2")
+  completedSemesters: number; // COPL_SMST_CNT 이수학기 수
+  dept: string; // SBJT_NM 학과
+  major: string; // MAJR_NM 전공
+  admissionType: string; // ENTSCH_GBNM 입학구분 (신입, 편입 …)
+  userType: string; // USER_GBNM (학부생)
+}
+
+/** 휴학·복학 신청 처리 상태 (1510 휴학결과조회 us99_0299006 / 1523 복학결과조회 us99_0299008) */
+export interface LeaveRequest {
+  kind: 'leave' | 'return';
+  year: string; // RQST_YEAR 신청 학년도
+  semester: string; // RQST_SMST_GBCD
+  requestDate: string; // RQST_DT "YYYY-MM-DD"
+  type: string; // SRCH_DETL_GBNM 휴학 구분 (일반휴학, 군휴학 …)
+  returnYear: string; // 복학 예정 학년도 (휴학만, BKSC_PRAR_YEAR)
+  returnSemester: string;
+  stateCode: string; // PROC_STATE_GBCD (1 신청 = 수정·취소 가능)
+  state: string; // PROC_STATE_GBNM 처리 상태
+  rejectReason: string; // PROC_RSLT_CONT 불가 사유
+}
+
+/** 학적변동 이력 한 건 (1508 학적조회 selectChg). 병무 구분·학과 코드 등은 버림 */
+export interface RecordChange {
+  date: string; // SRCH_DT 변동일자
+  type: string; // SRCH_GBNM 변동 (휴학, 복학 …)
+  detail: string; // SRCH_DETL_GBNM 변동 사유 (일반휴학 …)
+  leaveStart: string; // "2025-2" (LVAS_STRT_YEAR-SMST), 없으면 ""
+  leaveEnd: string;
+  leaveSemesters: number; // LVAS_SMST_CNT 휴학 학기 수
+  plannedReturn: string; // "2026-1" (BKSC_PRAR_YEAR-SMST), 없으면 ""
+}
+
+/** 다전공 신청·이수 (1508 학적조회 selectMajr) */
+export interface MajorRequest {
+  type: string; // MAJR_GBNM (복수전공, 부전공 …)
+  dept: string; // SBJT_NM
+  requested: boolean; // RQST_YN
+  confirmed: boolean; // COFI_YN 이수(확정) 여부
+  confirmedDate: string; // COFI_DT
+  curriculumYear: string; // CRCLM_APPL_YEAR 적용 교과과정
+  cancelled: boolean; // CNCL_YN
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
   timetable: TimetableItem[];
   graduation: GraduationDiagnosis | null;
   chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
+  studentRecord?: StudentRecord | null; // 종합정보에 새로 로그인했을 때만 갱신 (세션 재사용 시 이전 값 유지)
 }
 
 /** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */

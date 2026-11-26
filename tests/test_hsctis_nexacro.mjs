@@ -3053,8 +3053,115 @@ console.log('\nTest 48: Tuition payments & scholarships...');
   console.log('  -> Test 48 Tuition & scholarships PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 49: 학적 요약(로그인 응답)·휴학/복학 처리 상태·학적변동 — 개인정보 열은 저장하지 않음
+// -------------------------------------------------------------
+console.log('\nTest 49: Student record, leave/return requests, record changes...');
+{
+  const sr = await import('../src/utils/studentRecord.ts');
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { HsctisAuthService } = await import('../src/services/hsctisAuth.js');
+  const { NexacroClient, parseDatasets } = await import('../src/services/nexacroClient.js');
+  const ok = (datasets) => ({ parameters: {}, datasets, errorCode: '0', errorMsg: '' });
+  const b64 = (v) => Buffer.from(v).toString('base64');
+
+  // 로그인 응답(gds_sessionScope) 형식: 전화번호·주소·생년월일이 함께 옴 (값은 가짜)
+  const cols = ['USER_GBCD', 'USER_GBNM', 'USER_ID', 'USER_NM', 'BIRTH_DT', 'GRADE_GBCD', 'SCRG_ST_GBCD', 'SCRG_ST_GBNM', 'COPL_SMST_CNT', 'ENTSCH_GBNM', 'CELL_NO', 'EMAIL', 'BASS_ADRES', 'SBJT_NM', 'MAJR_NM'];
+  const vals = ['50', '학부생', '202400001', '홍길동', '20050101', '2', '10', '재학', '3', '신입', '010-0000-0000', 'a@b.c', '경기도 어딘가', 'AI·SW학', 'AI·SW학전공'];
+  const userXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Root xmlns="http://www.nexacroplatform.com/platform/dataset">
+<Parameters><Parameter id="ErrorCode" type="int">0</Parameter></Parameters>
+<Dataset id="gds_sessionScope"><ColumnInfo>${cols.map(c => `<Column id="${c}" type="string" size="256"/>`).join('')}</ColumnInfo>
+<Rows><Row>${cols.map((c, i) => `<Col id="${c}">${vals[i]}</Col>`).join('')}</Row></Rows></Dataset>
+</Root>`;
+  const rec = sr.parseStudentRecord(parseDatasets(userXml));
+  assert.deepStrictEqual(rec, {
+    status: '재학', statusCode: '10', grade: '2', completedSemesters: 3, dept: 'AI·SW학', major: 'AI·SW학전공', admissionType: '신입', userType: '학부생',
+  });
+  const recJson = JSON.stringify(rec);
+  for (const secret of ['010-0000-0000', 'a@b.c', '경기도', '20050101', '홍길동', '202400001']) assert.ok(!recJson.includes(secret), `학적 요약에 ${secret} 없음`);
+  assert.strictEqual(sr.parseStudentRecord(ok({})), null);
+
+  // 학사 데이터에 로그인 때 받은 학적 요약이 들어감 (추가 요청 없음)
+  const origPost = NexacroClient.postService;
+  const origRec = HsctisAuthService.getStudentRecord;
+  try {
+    HsctisAuthService.getStudentRecord = () => rec;
+    const calls = [];
+    NexacroClient.postService = async (svc) => {
+      calls.push(svc);
+      return ok({});
+    };
+    const origTt = HsctisScraperService.getTimetable;
+    HsctisScraperService.getTimetable = async () => [{ id: 't1' }]; // '전부 실패' 오류가 나지 않도록
+    let data;
+    try { data = await HsctisScraperService.getAllAcademicData('202400001'); } finally { HsctisScraperService.getTimetable = origTt; }
+    assert.deepStrictEqual(data.studentRecord, rec);
+    assert.ok(!calls.some(c => /^us99_/.test(c)), '학적·휴복학 조회는 학사 동기화에서 부르지 않음');
+
+    // 휴학 결과: SRCH_GBCD 02, 기준 학기 YYYY+S
+    let sent = null;
+    NexacroClient.postService = async (svc, opts) => {
+      sent = { svc, vars: opts.variables, ti: JSON.parse(opts.variables.TRANS_INFO) };
+      return ok({ output1: [
+        { STD_NO: '202400001', RQST_YEAR: '2026', RQST_SMST_GBCD: '2', RQST_SEQ: '1', RQST_DT: '20260810', SRCH_DETL_GBCD: '21', SRCH_DETL_GBNM: '일반휴학',
+          BKSC_PRAR_YEAR: '2027', BKSC_PRAR_SMST_GBCD: '1', PROC_STATE_GBCD: '3', PROC_STATE_GBNM: '승인', FILE_PATH: '/x/y', FILE_ORIG_NM: '증빙.pdf', PROC_RSLT_CONT: '' },
+      ] });
+    };
+    const leaves = await HsctisScraperService.getLeaveRequests('2026', '2');
+    assert.strictEqual(sent.svc, 'us99_0299006');
+    assert.strictEqual(sent.vars.SYSTEM_MENU_CD, '1510');
+    assert.strictEqual(sent.vars.crypto_SRCH_GBCD, b64('02'));
+    assert.strictEqual(sent.vars.crypto_STND_YEAR, b64('20262'));
+    assert.deepStrictEqual(leaves, [{
+      kind: 'leave', year: '2026', semester: '2', requestDate: '2026-08-10', type: '일반휴학', returnYear: '2027', returnSemester: '1',
+      stateCode: '3', state: '승인', rejectReason: '',
+    }]);
+    assert.ok(!JSON.stringify(leaves).includes('증빙') && !JSON.stringify(leaves).includes('202400001'));
+
+    // 복학 결과: 복학신청 서비스(us99_0299008)의 selectSrchRqst, SRCH_GBCD 03
+    NexacroClient.postService = async (svc, opts) => {
+      sent = { svc, vars: opts.variables, ti: JSON.parse(opts.variables.TRANS_INFO) };
+      return ok({ output1: [{ RQST_YEAR: '2027', RQST_SMST_GBCD: '1', RQST_DT: '2027-01-06', SRCH_DETL_GBNM: '일반복학', PROC_STATE_GBCD: '4', PROC_STATE_GBNM: '불가', PROC_RSLT_CONT: '등록금 미납' }] });
+    };
+    const returns = await HsctisScraperService.getReturnRequests('2027', '1');
+    assert.strictEqual(sent.svc, 'us99_0299008');
+    assert.strictEqual(sent.vars.SYSTEM_MENU_CD, '1523');
+    assert.deepStrictEqual(sent.ti.map(t => t.id), ['selectSrchRqst']);
+    assert.deepStrictEqual([sent.vars.crypto_RQST_YEAR, sent.vars.crypto_RQST_SMST_GBCD, sent.vars.crypto_SRCH_GBCD], [b64('2027'), b64('1'), b64('03')]);
+    assert.deepStrictEqual([returns[0].kind, returns[0].state, returns[0].rejectReason, returns[0].requestDate], ['return', '불가', '등록금 미납', '2027-01-06']);
+
+    // 학적조회: 기본 정보(select, 주민번호 포함)는 요청하지 않고 변동·전공만
+    NexacroClient.postService = async (svc, opts) => {
+      sent = { svc, vars: opts.variables, ti: JSON.parse(opts.variables.TRANS_INFO) };
+      return ok({
+        output1: [{ STD_NO: '202400001', MAJR_GBNM: '복수전공', SBJT_NM: '경영학', RQST_YN: '1', COFI_YN: '0', COFI_DT: '', CRCLM_APPL_YEAR: '2026', CNCL_YN: '0' }],
+        output2: [
+          { STD_NO: '202400001', SRCH_GBNM: '휴학', SRCH_DT: '20250825', SRCH_DETL_GBNM: '일반휴학', LVAS_SMST_CNT: '1', LVAS_STRT_YEAR: '2025', LVAS_STRT_SMST_GBCD: '2', LVAS_END_YEAR: '2025', LVAS_END_SMST_GBCD: '2', BKSC_PRAR_YEAR: '2026', BKSC_PRAR_SMST_GBCD: '1', MTRS_GBNM: '현역', ENST_DT: '20250901' },
+          { STD_NO: '202400001', SRCH_GBNM: '복학', SRCH_DT: '20260202', SRCH_DETL_GBNM: '일반복학', LVAS_SMST_CNT: '0' },
+          { STD_NO: '202400001', SRCH_GBNM: '휴학', SRCH_DT: '20240301', SRCH_DETL_GBNM: '군휴학', LVAS_SMST_CNT: '4' },
+        ],
+      });
+    };
+    const rc = await HsctisScraperService.getRecordChanges();
+    assert.strictEqual(sent.svc, 'us99_0299001');
+    assert.strictEqual(sent.vars.SYSTEM_MENU_CD, '1508');
+    assert.deepStrictEqual(sent.ti.map(t => t.id), ['selectMajr', 'selectChg'], '주민번호가 든 select는 요청하지 않음');
+    assert.deepStrictEqual(rc.changes.map(c => [c.date, c.type, c.detail]), [['2026-02-02', '복학', '일반복학'], ['2025-08-25', '휴학', '일반휴학'], ['2024-03-01', '휴학', '군휴학']]);
+    assert.deepStrictEqual(rc.changes[1], { date: '2025-08-25', type: '휴학', detail: '일반휴학', leaveStart: '2025-2', leaveEnd: '2025-2', leaveSemesters: 1, plannedReturn: '2026-1' });
+    assert.ok(!JSON.stringify(rc).includes('현역'), '병무 구분은 버림');
+    assert.deepStrictEqual(rc.majors, [{ type: '복수전공', dept: '경영학', requested: true, confirmed: false, confirmedDate: '', curriculumYear: '2026', cancelled: false }]);
+    // 일반휴학 누적: 군휴학 제외
+    assert.strictEqual(sr.countGeneralLeaveSemesters(rc.changes), 1);
+  } finally {
+    NexacroClient.postService = origPost;
+    HsctisAuthService.getStudentRecord = origRec;
+  }
+  console.log('  -> Test 49 Student record & leave PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (48/48)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (49/49)');
 console.log('======================================================\n');
 
 

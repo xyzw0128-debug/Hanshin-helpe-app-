@@ -11,6 +11,9 @@ import {
   TuitionInfo,
   TuitionPayment,
   ScholarshipPayment,
+  LeaveRequest,
+  RecordChange,
+  MajorRequest,
 } from '../types';
 import {
   NexacroClient,
@@ -22,6 +25,7 @@ import {
 import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
 import { parseApplicationPeriods } from '../utils/applicationPeriods';
+import { parseLeaveRequests, parseRecordChanges, parseMajorRequests } from '../utils/studentRecord';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
 // 시간표 공용 값은 utils/timetable로 옮김 (홈 화면이 학사 모듈 전체를 불러오지 않도록). 기존 import 경로 호환용 재내보내기
@@ -82,6 +86,9 @@ const MENU_GRADUATION = '1486'; // 교양및전공필수이수현황 (um72_02720
 const MENU_CHAPEL = '1474'; // 채플좌석조회 (ul72_0272013_m)
 const MENU_TUITION = '1919'; // 등록금납부결과 (ur61_0261002_m)
 const MENU_SCHOLARSHIP = '2066'; // 장학수혜내역 (ue61_0261006_m)
+const MENU_RECORD = '1508'; // 학적조회 (us99_0299001_m)
+const MENU_LEAVE_RESULT = '1510'; // 휴학결과조회 (us99_0299006_m)
+const MENU_RETURN_RESULT = '1523'; // 복학결과조회 (us99_0299009_m, 서비스는 us99_0299008)
 const ORGN_UNDERGRAD = '30'; // 소속구분: 학부 (/cs/init WORK_ORGN_GBCD)
 
 /**
@@ -485,6 +492,50 @@ export class HsctisScraperService {
   }
 
   /**
+   * 휴학 신청 처리 상태 (1510 휴학결과조회). stndYear+stndSmst는 화면이 /cs/init 기준 학기를 쓰며 기본은 현재 학기.
+   * 아직 학사 동기화에서 부르지 않음
+   */
+  public static async getLeaveRequests(year?: string, semester?: string): Promise<LeaveRequest[]> {
+    const t = resolveCurrentTerm(year, semester);
+    const result = await this.callMenuService(
+      'us99_0299006',
+      MENU_LEAVE_RESULT,
+      [{ id: 'select', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299006.select', fileOptions: null }],
+      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) }
+    );
+    return parseLeaveRequests(result, 'leave');
+  }
+
+  /** 복학 신청 처리 상태 (1523 복학결과조회 → 복학신청 서비스 us99_0299008의 selectSrchRqst). 아직 학사 동기화에서 부르지 않음 */
+  public static async getReturnRequests(year?: string, semester?: string): Promise<LeaveRequest[]> {
+    const t = resolveCurrentTerm(year, semester);
+    const result = await this.callMenuService(
+      'us99_0299008',
+      MENU_RETURN_RESULT,
+      [{ id: 'selectSrchRqst', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299008.selectSrchRqst', fileOptions: null }],
+      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') }
+    );
+    return parseLeaveRequests(result, 'return');
+  }
+
+  /**
+   * 학적변동 이력·다전공 (1508 학적조회). 화면은 기본 정보(select: 주민번호·주소 포함)도 함께 받지만
+   * 여기서는 변동(selectChg)과 전공(selectMajr)만 요청한다. 아직 학사 동기화에서 부르지 않음
+   */
+  public static async getRecordChanges(): Promise<{ changes: RecordChange[]; majors: MajorRequest[] }> {
+    const result = await this.callMenuService(
+      'us99_0299001',
+      MENU_RECORD,
+      [
+        { id: 'selectMajr', recvDataset: 'ds_stdMajr', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectMajr', fileOptions: null },
+        { id: 'selectChg', recvDataset: 'ds_scrgChg', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectChg', fileOptions: null },
+      ],
+      {}
+    );
+    return { changes: parseRecordChanges(result), majors: parseMajorRequests(result) };
+  }
+
+  /**
    * 신청·조회 기간 전체 (메인 화면 cs.main의 selectSchedule, 약 390행·지난 학기 포함).
    * 아직 학사 동기화에서 부르지 않음 — 연결 계획은 utils/applicationPeriods.ts 참고
    */
@@ -557,6 +608,8 @@ export class HsctisScraperService {
       timetable: timetable || [],
       graduation: graduation || undefined,
       chapel,
+      // 로그인 응답에서 받은 학적 요약 (추가 요청 없음). 세션을 재사용했으면 null → 저장할 때 이전 값 유지
+      studentRecord: HsctisAuthService.getStudentRecord(),
     };
   }
 

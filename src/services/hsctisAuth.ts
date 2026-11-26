@@ -2,6 +2,9 @@ import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
 import { LmsAuthService } from './lmsAuth';
 import { debugLog, networkType } from './debugLog';
+import { parseDatasets } from './nexacroClient';
+import { parseStudentRecord } from '../utils/studentRecord';
+import type { StudentRecord } from '../types';
 
 export const SSO_CLIENT_ID = '5f0869ab6c0f4178874754fbd6c5bf64';
 export const SSO_BASE = 'https://sso2.hs.ac.kr';
@@ -32,6 +35,8 @@ export class HsctisAuthService {
   private static loggedInUser = '';
   private static studentNo = '';
   private static studentName = '';
+  /** 로그인 응답의 학적 요약 (새로 로그인했을 때만 채워짐) */
+  private static studentRecord: StudentRecord | null = null;
   private static currentAccessToken = '';
   private static jsessionId = '';
 
@@ -40,6 +45,7 @@ export class HsctisAuthService {
     this.loggedInUser = '';
     this.studentNo = '';
     this.studentName = '';
+    this.studentRecord = null;
     this.currentAccessToken = '';
     this.jsessionId = '';
     await HttpClient.clearSession();
@@ -260,6 +266,12 @@ export class HsctisAuthService {
       if (mName && mName[1]) {
         resolvedStudentName = mName[1].trim();
       }
+      // 학적 요약: 정해 둔 열만 꺼냄 (같은 응답의 전화번호·주소·생년월일은 저장하지 않음)
+      try {
+        this.studentRecord = parseStudentRecord(parseDatasets(userRaw));
+      } catch (e) {
+        console.warn('Hsctis student record parse failed', e);
+      }
     } catch (e) {
       console.warn('Hsctis pre-check / user init fallback note', e);
     }
@@ -304,6 +316,10 @@ export class HsctisAuthService {
       return lmsUser;
     }
     return this.studentNo || this.loggedInUser;
+  }
+
+  public static getStudentRecord(): StudentRecord | null {
+    return this.studentRecord;
   }
 
   public static getStudentName(): string {

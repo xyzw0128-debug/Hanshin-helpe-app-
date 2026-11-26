@@ -345,7 +345,12 @@ export const App: React.FC = () => {
       }
       const { HsctisScraperService } = await loadHsctis();
       // 앱이 켜져 있는 동안은 종합정보 세션을 재사용하고, 만료가 확인될 때만 SSO로 다시 로그인
-      const academicData = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
+      const fetched = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
+      // 학적 요약은 새로 로그인했을 때만 오므로, 세션을 재사용해 비어 있으면 이전 값을 유지
+      const academicData = {
+        ...fetched,
+        studentRecord: fetched.studentRecord ?? stateRef.current.academicData?.studentRecord ?? null,
+      };
       const nextState = { ...stateRef.current, academicData };
       stateRef.current = nextState;
       setState(nextState);
