@@ -2577,8 +2577,114 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   console.log('  -> Test 42 Basic features PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 43: HSCTIS 조회는 /cs/init 없이 1회 요청, 실패 코드일 때만 메뉴 초기화 후 1회 재시도
+// -------------------------------------------------------------
+console.log('\nTest 43: HSCTIS service calls skip /cs/init (fallback on error)...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { NexacroClient } = await import('../src/services/nexacroClient.js');
+  const origPost = NexacroClient.postService;
+  const origInit = NexacroClient.initMenu;
+  const log = [];
+  try {
+    NexacroClient.initMenu = async (menuCd, force) => { log.push(`init:${menuCd}:${force}`); };
+    // 정상: init 없이 서비스당 1회
+    NexacroClient.postService = async (svc) => {
+      log.push(`post:${svc}`);
+      return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    await HsctisScraperService.getAllAcademicData('202400001');
+    assert.deepStrictEqual(log.filter(l => l.startsWith('init')), [], '정상 응답이면 /cs/init을 보내지 않음');
+    assert.deepStrictEqual(log.filter(l => l.startsWith('post')).sort(),
+      ['post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005']);
+
+    // 실패 코드: 해당 메뉴만 초기화하고 1회만 재시도
+    log.length = 0;
+    let n = 0;
+    NexacroClient.postService = async (svc) => {
+      log.push(`post:${svc}`);
+      n++;
+      return n === 1
+        ? { parameters: {}, datasets: {}, errorCode: '-2', errorMsg: '세션과 무관한 오류' }
+        : { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    await HsctisScraperService.getTimetable('202400001');
+    assert.deepStrictEqual(log, ['post:ul72_0272017', 'init:2430:true', 'post:ul72_0272017']);
+
+    // 세션 만료 판별: 로그인 페이지(HTML)·sso_login 이동은 만료, 정상 XML/SSV는 아님
+    const nx = await import('../src/services/nexacroClient.js');
+    assert.ok(nx.isSessionExpiredResponse('<!DOCTYPE html><html><script>location.href="/html/main/sso_login.html"</script></html>'));
+    assert.ok(nx.isSessionExpiredResponse('', 'https://hsctis.hs.ac.kr/html/main/sso_login.html'));
+    assert.ok(!nx.isSessionExpiredResponse('<?xml version="1.0"?><Root><Parameters><Parameter id="ErrorCode">0</Parameter></Parameters><Dataset id="output1"></Dataset></Root>'));
+    assert.ok(!nx.isSessionExpiredResponse('SSV:utf-8\x1eErrorCode=0\x1e'));
+    assert.ok(nx.isSessionErrorCode('-8') && nx.isSessionErrorCode('SESSION_EXPIRED') && !nx.isSessionErrorCode('-2'));
+
+    // 세션 오류 코드면 /cs/init 재시도 없이 세션 오류를 던짐
+    log.length = 0;
+    NexacroClient.postService = async (svc) => {
+      log.push(`post:${svc}`);
+      return { parameters: {}, datasets: {}, errorCode: 'SESSION_EXPIRED', errorMsg: '' };
+    };
+    await assert.rejects(HsctisScraperService.getTimetable('202400001'), e => HsctisScraperService.isSessionError(e));
+    assert.deepStrictEqual(log, ['post:ul72_0272017'], '세션 만료면 메뉴 초기화로 재시도하지 않음');
+  } finally {
+    NexacroClient.postService = origPost;
+    NexacroClient.initMenu = origInit;
+  }
+  console.log('  -> Test 43 HSCTIS no-init calls PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 44: 학사 동기화는 세션을 재사용(SSO 재로그인 없음)하고, 만료가 확인될 때만 다시 로그인해 1회 재시도
+// -------------------------------------------------------------
+console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on expiry...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { NexacroClient } = await import('../src/services/nexacroClient.js');
+  const { HsctisAuthService } = await import('../src/services/hsctisAuth.js');
+  const origPost = NexacroClient.postService;
+  const origLogin = HsctisAuthService.login;
+  const logins = [];
+  let posts = 0;
+  try {
+    HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
+
+    // 세션이 살아 있으면 강제 로그인 없이 조회 3건
+    NexacroClient.postService = async () => { posts++; return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
+    await HsctisScraperService.syncAcademic('202400001', 'pw');
+    assert.deepStrictEqual(logins, [false], '세션 재사용: force 로그인 없음');
+    assert.strictEqual(posts, 3);
+
+    // 첫 조회가 로그인 페이지(만료)면 강제 로그인 후 한 번만 재시도
+    logins.length = 0; posts = 0;
+    let expired = true;
+    NexacroClient.postService = async () => {
+      posts++;
+      return expired
+        ? { parameters: {}, datasets: {}, errorCode: 'SESSION_EXPIRED', errorMsg: '' }
+        : { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
+    await HsctisScraperService.syncAcademic('202400001', 'pw');
+    assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
+    assert.strictEqual(posts, 6, '만료 3건 + 재시도 3건');
+
+    // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
+    logins.length = 0;
+    expired = true;
+    HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
+    await assert.rejects(HsctisScraperService.syncAcademic('202400001', 'pw'), e => HsctisScraperService.isSessionError(e));
+    assert.deepStrictEqual(logins, [false, true]);
+  } finally {
+    NexacroClient.postService = origPost;
+    HsctisAuthService.login = origLogin;
+  }
+  console.log('  -> Test 44 Academic session reuse PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (42/42)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (44/44)');
 console.log('======================================================\n');
 
 

@@ -311,6 +311,33 @@ function parseSsvResponse(ssv: string): NexacroResult {
   return result;
 }
 
+/** 세션이 없어 서버가 로그인 페이지를 돌려준 경우 붙이는 앱 내부 오류 코드 */
+export const SESSION_EXPIRED_CODE = 'SESSION_EXPIRED';
+
+/** 종합정보 세션이 없거나 끊겨 다시 로그인해야 하는 경우 */
+export class HsctisSessionError extends Error {
+  constructor(message = '종합정보 세션이 만료되었습니다.') {
+    super(message);
+    this.name = 'HsctisSessionError';
+  }
+}
+
+/**
+ * 세션 없이 조회하면 서버는 /html/main/sso_login.html 로 이동시키고 ErrorCode 없는 HTML을 준다 (2026-11-26 확인).
+ * 파서는 이를 정상(ErrorCode 0, 빈 데이터)으로 읽으므로 따로 판별한다.
+ */
+export function isSessionExpiredResponse(raw: string, finalUrl?: string): boolean {
+  if (finalUrl && /sso_login/i.test(finalUrl)) return true;
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t || t.startsWith('SSV:') || /<Dataset|ErrorCode/.test(t)) return false;
+  return /<html|<!doctype|sso_login/i.test(t);
+}
+
+/** 세션 관련 오류 코드: -8 로그인 필요, -7 잘못된 접근(세션 없음), -5 갱신 필요, -4 SSO 로그아웃 */
+export function isSessionErrorCode(code: string): boolean {
+  return ['-4', '-5', '-7', '-8', SESSION_EXPIRED_CODE].includes(String(code));
+}
+
 export class NexacroClient {
   public static async postService(
     serviceName: string,
@@ -354,6 +381,10 @@ export class NexacroClient {
 
     const raw = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
     const parsed = parseDatasets(raw);
+    if (isSessionExpiredResponse(raw, (resp as any)?.url)) {
+      parsed.errorCode = SESSION_EXPIRED_CODE;
+      parsed.errorMsg = '세션 만료(로그인 페이지 응답)';
+    }
 
     if (parsed.errorCode && parsed.errorCode !== '0' && parsed.errorCode !== '200') {
       console.warn(`Nexacro service ${serviceName} returned error: [${parsed.errorCode}] ${parsed.errorMsg}`);
@@ -369,8 +400,8 @@ export class NexacroClient {
   }
 
   /**
-   * HSCTIS 각 기능(성적, 시간표, 졸업사정) 호출 전 메뉴 컨텍스트 초기화(/cs/init)
-   * HAR 분석: 메뉴 접근 시 selectInitMenuData 및 selectInitMenuDataSche 호출 필요
+   * 메뉴 컨텍스트 초기화(/cs/init: selectInitMenuData, selectInitMenuDataSche)
+   * 평소에는 쓰지 않음 — 조회는 init 없이도 정상 응답(2026-11-26 확인). 서비스가 실패 코드를 줄 때만 재시도 전에 호출
    */
   public static async initMenu(menuCd: string, force = false): Promise<void> {
     if (!menuCd) return;

@@ -6,8 +6,15 @@ import {
   TimetableItem,
   GraduationDiagnosis,
 } from '../types';
-import { NexacroClient, NexacroResult, unescapeXml } from './nexacroClient';
+import {
+  NexacroClient,
+  NexacroResult,
+  unescapeXml,
+  HsctisSessionError,
+  isSessionErrorCode,
+} from './nexacroClient';
 import { HsctisAuthService } from './hsctisAuth';
+import { debugLog } from './debugLog';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
 // 시간표 공용 값은 utils/timetable로 옮김 (홈 화면이 학사 모듈 전체를 불러오지 않도록). 기존 import 경로 호환용 재내보내기
@@ -192,6 +199,62 @@ export class HsctisScraperService {
   /**
    * 1. 성적/학점 조회 서비스 (um72_0272005)
    */
+  /**
+   * 메뉴 서비스 호출. /cs/init 없이 바로 조회하고, 실패 코드가 오면 그때만 메뉴를 초기화해 한 번 다시 보낸다.
+   * (2026-11-26 확인: 열지 않은 메뉴도 /cs/init 없이 ErrorCode 0으로 응답. 화면당 요청 3회 → 1회)
+   */
+  private static async callMenuService(
+    serviceId: string,
+    menuCd: string,
+    transInfo: object[],
+    extraVars: Record<string, string>
+  ): Promise<NexacroResult> {
+    const send = () =>
+      NexacroClient.postService(serviceId, {
+        variables: {
+          TRANS_INFO: JSON.stringify(transInfo),
+          SYSTEM_MENU_CD: menuCd,
+          SYSTEM_LOGGING: 'Y',
+          SYSTEM_CHECK_SCHE: 'N',
+          ...extraVars,
+        },
+      });
+
+    const isOk = (c: string) => c === '0' || c === '200';
+
+    const first = await send();
+    const code = first.errorCode || '0';
+    if (isOk(code)) return first;
+    // 세션이 끊긴 경우 메뉴 초기화로는 해결되지 않으므로 호출한 쪽에서 다시 로그인하게 한다
+    if (isSessionErrorCode(code)) throw new HsctisSessionError();
+
+    console.warn(`Nexacro ${serviceId} 실패 코드 [${code}] → 메뉴 초기화 후 1회 재시도`);
+    await NexacroClient.initMenu(menuCd, true);
+    const retry = await send();
+    if (isSessionErrorCode(retry.errorCode || '0')) throw new HsctisSessionError();
+    return retry;
+  }
+
+  public static isSessionError(e: unknown): boolean {
+    return e instanceof HsctisSessionError;
+  }
+
+  /**
+   * 학사 동기화: 앱이 켜져 있는 동안은 기존 종합정보 세션을 재사용하고(SSO 재로그인 없음),
+   * 세션 만료가 확인될 때만 SSO로 다시 로그인해 한 번 재시도한다.
+   */
+  public static async syncAcademic(userId: string, userPw: string): Promise<AcademicData> {
+    await HsctisAuthService.login(userId, userPw);
+    try {
+      return await this.getAllAcademicData(userId);
+    } catch (e) {
+      if (!this.isSessionError(e)) throw e;
+      debugLog('academic', '종합정보 세션 만료 → SSO 다시 로그인 후 재시도');
+      await HsctisAuthService.login(userId, userPw, true);
+      return this.getAllAcademicData(userId);
+    }
+  }
+
   public static async getGrades(userId?: string): Promise<GradeSummary> {
     const activeUser = this.resolveStudentNo(userId);
     if (!activeUser) {
@@ -205,43 +268,8 @@ export class HsctisScraperService {
       { id: 'selectToal', recvDataset: 'ds_sub', sqlId: 'kr.co.codefarm.svcm.um.um72_0272005.selectToal', fileOptions: null },
     ];
 
-    await NexacroClient.initMenu(MENU_GRADES);
-
-    const result: NexacroResult = await NexacroClient.postService('um72_0272005', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_GRADES,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
-    });
-
-    return this.parseGradesData(result);
-  }
-
-  /** initMenu가 이미 호출된 후 사용하는 내부 전용 메서드 */
-  private static async getGradesAfterInit(userId?: string): Promise<GradeSummary> {
-    const activeUser = this.resolveStudentNo(userId);
-    if (!activeUser) {
-      throw new Error('학번 정보가 없습니다. 다시 로그인해주세요.');
-    }
-
-    const transInfo = [
-      { id: 'select', recvDataset: 'ds_main', sqlId: 'kr.co.codefarm.svcm.um.um72_0272005.select', fileOptions: null },
-      { id: 'selectSmstScre', recvDataset: 'ds_smst', sqlId: 'kr.co.codefarm.svcm.um.um72_0272005.selectSmstScre', fileOptions: null },
-      { id: 'selectSubj', recvDataset: 'ds_subj', sqlId: 'kr.co.codefarm.svcm.um.um72_0272005.selectSubj', fileOptions: null },
-      { id: 'selectToal', recvDataset: 'ds_sub', sqlId: 'kr.co.codefarm.svcm.um.um72_0272005.selectToal', fileOptions: null },
-    ];
-
-    const result: NexacroResult = await NexacroClient.postService('um72_0272005', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_GRADES,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
+    const result = await this.callMenuService('um72_0272005', MENU_GRADES, transInfo, {
+      crypto_STD_NO: safeBtoa(activeUser),
     });
 
     return this.parseGradesData(result);
@@ -266,49 +294,10 @@ export class HsctisScraperService {
       { id: 'select', recvDataset: 'ds_main', sqlId: 'kr.co.codefarm.svcm.ul.ul72_0272017.select', fileOptions: null },
     ];
 
-    await NexacroClient.initMenu(MENU_TIMETABLE);
-
-    const result: NexacroResult = await NexacroClient.postService('ul72_0272017', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_TIMETABLE,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_SHYR: safeBtoa(currentYear),
-        crypto_SMST_GBCD: safeBtoa(defaultSmtr),
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
-    });
-
-    return this.parseTimetableData(result);
-  }
-
-  private static async getTimetableAfterInit(
-    userId?: string,
-    year?: string,
-    semester?: string
-  ): Promise<TimetableItem[]> {
-    const activeUser = this.resolveStudentNo(userId);
-    if (!activeUser) {
-      throw new Error('학번 정보가 없습니다. 다시 로그인해주세요.');
-    }
-
-    const { year: currentYear, semester: defaultSmtr } = resolveCurrentTerm(year, semester);
-
-    const transInfo = [
-      { id: 'select', recvDataset: 'ds_main', sqlId: 'kr.co.codefarm.svcm.ul.ul72_0272017.select', fileOptions: null },
-    ];
-
-    const result: NexacroResult = await NexacroClient.postService('ul72_0272017', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_TIMETABLE,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_SHYR: safeBtoa(currentYear),
-        crypto_SMST_GBCD: safeBtoa(defaultSmtr),
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
+    const result = await this.callMenuService('ul72_0272017', MENU_TIMETABLE, transInfo, {
+      crypto_SHYR: safeBtoa(currentYear),
+      crypto_SMST_GBCD: safeBtoa(defaultSmtr),
+      crypto_STD_NO: safeBtoa(activeUser),
     });
 
     return this.parseTimetableData(result);
@@ -328,65 +317,29 @@ export class HsctisScraperService {
       { id: 'selectCltrEsse', recvDataset: 'ds_cltrEsse', sqlId: 'kr.co.codefarm.svcm.um.um72_0272004.selectCltrEsse', fileOptions: null },
     ];
 
-    await NexacroClient.initMenu(MENU_GRADUATION);
-
-    const result: NexacroResult = await NexacroClient.postService('um72_0272004', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_GRADUATION,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
-    });
-
-    return this.parseGraduationData(result);
-  }
-
-  private static async getGraduationDiagnosisAfterInit(userId?: string): Promise<GraduationDiagnosis> {
-    const activeUser = this.resolveStudentNo(userId);
-    if (!activeUser) {
-      throw new Error('학번 정보가 없습니다. 다시 로그인해주세요.');
-    }
-
-    const transInfo = [
-      { id: 'selectGrdtnPnt', recvDataset: 'ds_grdtnPnt', sqlId: 'kr.co.codefarm.svcm.um.um72_0272004.selectGrdtnPnt', fileOptions: null },
-      { id: 'selectCltrEsse', recvDataset: 'ds_cltrEsse', sqlId: 'kr.co.codefarm.svcm.um.um72_0272004.selectCltrEsse', fileOptions: null },
-    ];
-
-    const result: NexacroResult = await NexacroClient.postService('um72_0272004', {
-      variables: {
-        TRANS_INFO: JSON.stringify(transInfo),
-        SYSTEM_MENU_CD: MENU_GRADUATION,
-        SYSTEM_LOGGING: 'Y',
-        SYSTEM_CHECK_SCHE: 'N',
-        crypto_STD_NO: safeBtoa(activeUser),
-      },
+    const result = await this.callMenuService('um72_0272004', MENU_GRADUATION, transInfo, {
+      crypto_STD_NO: safeBtoa(activeUser),
     });
 
     return this.parseGraduationData(result);
   }
 
   /**
-   * 종합정보 전체 학사 데이터 조회 및 통합
-   * 넥사크로 세션 메뉴 컨텍스트의 충돌/레이스 컨디션을 방지하기 위해 순차적으로 안정적 수집
+   * 종합정보 전체 학사 데이터 조회 및 통합 (3개 서비스 병렬, /cs/init 없이)
    */
   public static async getAllAcademicData(userId?: string): Promise<AcademicData> {
     const activeUser = userId || HsctisAuthService.getLoggedInUser();
 
-    // 3개 메뉴 컨텍스트를 동시 초기화 (병렬)
-    await Promise.all([
-      NexacroClient.initMenu(MENU_GRADES),
-      NexacroClient.initMenu(MENU_TIMETABLE),
-      NexacroClient.initMenu(MENU_GRADUATION),
+    const [gradesResult, timetableResult, graduationResult] = await Promise.allSettled([
+      this.getGrades(activeUser),
+      this.getTimetable(activeUser),
+      this.getGraduationDiagnosis(activeUser),
     ]);
 
-    // 3개 서비스를 동시 호출 (병렬) — initMenu는 이미 완료되었으므로 캐시 히트
-    const [gradesResult, timetableResult, graduationResult] = await Promise.allSettled([
-      this.getGradesAfterInit(activeUser),
-      this.getTimetableAfterInit(activeUser),
-      this.getGraduationDiagnosisAfterInit(activeUser),
-    ]);
+    // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
+    for (const r of [gradesResult, timetableResult, graduationResult]) {
+      if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
+    }
 
     const gradeSummary = gradesResult.status === 'fulfilled' ? gradesResult.value : null;
     const timetable = timetableResult.status === 'fulfilled' ? timetableResult.value : [];

@@ -343,9 +343,9 @@ export const App: React.FC = () => {
       if (!LmsAuthService.getUserNo()) {
         await LmsAuthService.checkSession();
       }
-      const { HsctisAuthService, HsctisScraperService } = await loadHsctis();
-      await HsctisAuthService.login(config.userId, config.userPw, true);
-      const academicData = await HsctisScraperService.getAllAcademicData(config.userId);
+      const { HsctisScraperService } = await loadHsctis();
+      // 앱이 켜져 있는 동안은 종합정보 세션을 재사용하고, 만료가 확인될 때만 SSO로 다시 로그인
+      const academicData = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
       const nextState = { ...stateRef.current, academicData };
       stateRef.current = nextState;
       setState(nextState);
