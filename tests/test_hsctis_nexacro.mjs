@@ -3238,8 +3238,83 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
   console.log('  -> Test 50 Grade checks PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 51: 졸업 요건 점검 — 교양필수 비고로 해당 여부·필요 과목 수, 비교과, 남은 학점·학기 (새 요청 없음)
+// -------------------------------------------------------------
+console.log('\nTest 51: Graduation review...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { parseDatasets } = await import('../src/services/nexacroClient.js');
+  const gr = await import('../src/utils/graduationCheck.ts');
+
+  // 학번·학적 → 판단 기준
+  const rec = { status: '재학', statusCode: '10', grade: '2', completedSemesters: 3, dept: 'AI·SW학', major: 'AI·SW학전공', admissionType: '신입', userType: '학부생' };
+  assert.deepStrictEqual(gr.buildStudentContext('202400001', rec), { admissionYear: 2024, transfer: false, theology: false });
+  assert.deepStrictEqual(gr.buildStudentContext('', null), { admissionYear: null, transfer: null, theology: null });
+  assert.strictEqual(gr.buildStudentContext('201500001', { ...rec, dept: '신학과', admissionType: '일반편입' }).theology, true);
+
+  const gradHar = harFile('hsctis.hs.ac.kr_Archive [26-10-04 19-14-16].har');
+  const gradesHar = harFile('hsctis.hs.ac.kr_Archive [26-10-01 00-54-54].har');
+  if (fs.existsSync(gradHar) && fs.existsSync(gradesHar)) {
+    const postText = (file, path) =>
+      JSON.parse(fs.readFileSync(file, 'utf8')).log.entries.find(e => e.request.method === 'POST' && e.request.url.endsWith(path)).response.content.text;
+    const grades = HsctisScraperService['parseGradesData'](parseDatasets(postText(gradesHar, '/um/um72_0272005')));
+    const grad = HsctisScraperService.applyGradesToGraduation(
+      HsctisScraperService.parseGraduationData(parseDatasets(postText(gradHar, '/um/um72_0272004'))), grades);
+    const ctx = { admissionYear: 2024, transfer: false, theology: false };
+    const rv = gr.reviewGraduation(grad, grades, rec, ctx);
+    const byName = Object.fromEntries(rv.requiredCourses.map(c => [c.name, c]));
+    assert.strictEqual(byName['성서입문'].applies, false, '신학대학 전용');
+    assert.strictEqual(byName['성서관련'].applies, true, '신학대학 제외 → 해당');
+    assert.deepStrictEqual([byName['채플'].requiredCount, byName['채플'].remaining], [4, 1]);
+    assert.deepStrictEqual([byName['진로와상담'].requiredCount, byName['진로와상담'].remaining], [4, 3]);
+    assert.strictEqual(byName['글쓰기의기초'].applies, true, '2023학번부터');
+    assert.ok(byName['졸업논문 (SG401)'], '주전공필수는 비고의 과목명으로');
+    assert.deepStrictEqual(rv.missingCourses.map(c => c.name).sort(), ['글쓰기의기초', '사회생활길잡이', '졸업논문 (SG401)', '진로와상담', '채플'].sort());
+    assert.ok(!rv.requiredCourses.some(c => c.name === '비교과프로그램'));
+    assert.deepStrictEqual(rv.extraCurricular, { applies: true, semesters: 2, points: 125, met: false, pointsLeft: 175 });
+    assert.deepStrictEqual(rv.credits.map(c => c.key), ['total', 'general', 'common', 'major']);
+    assert.strictEqual(rv.credits[0].remaining, Math.round((130 - grad.totalAcquiredCredits) * 10) / 10);
+    assert.strictEqual(rv.credits[1].max, 45);
+    assert.strictEqual(rv.creditsComputed, true);
+    assert.strictEqual(rv.semesters.left, 5);
+    assert.strictEqual(rv.semesters.neededPerSemester, Math.round((rv.credits[0].remaining / 5) * 10) / 10);
+    assert.ok(rv.semesters.averageCredits > 0);
+
+    // 신학대학·편입생·2015학번: 채플 신학대학 편입 4과목, 2023학번부터 과목은 해당 없음, 진로와상담(2016학번부터)도 해당 없음
+    const t = gr.checkRequiredCourses(grad.requiredCourses, { admissionYear: 2015, transfer: true, theology: true });
+    const tb = Object.fromEntries(t.map(c => [c.name, c]));
+    assert.strictEqual(tb['채플'].requiredCount, 4);
+    assert.strictEqual(tb['성서입문'].applies, true);
+    assert.strictEqual(tb['성서관련'].applies, false);
+    assert.strictEqual(tb['글쓰기의기초'].applies, false);
+    assert.strictEqual(tb['진로와상담'].applies, false);
+    // 학번을 모르면 학번 조건 과목은 판단 보류
+    const u = gr.checkRequiredCourses(grad.requiredCourses, { admissionYear: null, transfer: false, theology: false });
+    assert.strictEqual(u.find(c => c.name === '글쓰기의기초').applies, null);
+    assert.strictEqual(u.find(c => c.name === '글쓰기의기초').remaining, null);
+    // 편입생은 비교과 예외, 8학기 기준 미적용
+    const rt = gr.reviewGraduation(grad, grades, rec, { admissionYear: 2024, transfer: true, theology: false });
+    assert.strictEqual(rt.extraCurricular.applies, false);
+    assert.strictEqual(rt.semesters.left, null);
+  } else {
+    console.log('  (졸업진단 HAR 없음 — 실제 응답 확인 건너뜀)');
+  }
+
+  // 2017~2019학번: 비교과 3학기 이수로도 충족, 교양 상한 초과분
+  const courses = [{ name: '비교과프로그램', category: '비교과필수', completedCount: null, earned: '3학기120', unit: '점', note: '' }];
+  assert.strictEqual(gr.checkExtraCurricular(courses, { admissionYear: 2018, transfer: false, theology: false }).met, true);
+  assert.strictEqual(gr.checkExtraCurricular(courses, { admissionYear: 2021, transfer: false, theology: false }).met, false);
+  assert.strictEqual(gr.checkExtraCurricular(courses, { admissionYear: 2016, transfer: false, theology: false }).applies, false);
+  const over = gr.reviewGraduation({ totalRequiredCredits: 130, totalAcquiredCredits: 100, generalRequiredCredits: 35, generalAcquiredCredits: 50, generalMaxCredits: 45, majorRequiredCredits: 24, majorAcquiredCredits: 30, otherAcquiredCredits: 0, status: 'in_progress', completionPercent: 0 }, null, null, { admissionYear: 2020, transfer: false, theology: false });
+  assert.deepStrictEqual(over.credits[1], { key: 'general', label: '교양', required: 35, acquired: 50, remaining: 0, max: 45, excess: 5 });
+  assert.strictEqual(over.credits.some(c => c.key === 'common'), false);
+  assert.strictEqual(gr.reviewGraduation(null, null, null, { admissionYear: null, transfer: null, theology: null }), null);
+  console.log('  -> Test 51 Graduation review PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (50/50)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (51/51)');
 console.log('======================================================\n');
 
 
