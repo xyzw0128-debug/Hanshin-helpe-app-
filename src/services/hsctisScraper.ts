@@ -7,6 +7,7 @@ import {
   GraduationDiagnosis,
   ChapelInfo,
   ChapelSeat,
+  ApplicationPeriod,
 } from '../types';
 import {
   NexacroClient,
@@ -17,6 +18,7 @@ import {
 } from './nexacroClient';
 import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
+import { parseApplicationPeriods } from '../utils/applicationPeriods';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
 // 시간표 공용 값은 utils/timetable로 옮김 (홈 화면이 학사 모듈 전체를 불러오지 않도록). 기존 import 경로 호환용 재내보내기
@@ -368,6 +370,27 @@ export class HsctisScraperService {
 
     // 수강 여부 행이 없어도 좌석이 배정돼 있으면 수강 중으로 본다
     return { year, semester, enrolled: cnt > 0 || seats.length > 0, seats };
+  }
+
+  /**
+   * 신청·조회 기간 전체 (메인 화면 cs.main의 selectSchedule, 약 390행·지난 학기 포함).
+   * 아직 학사 동기화에서 부르지 않음 — 연결 계획은 utils/applicationPeriods.ts 참고
+   */
+  public static async getApplicationPeriods(): Promise<ApplicationPeriod[]> {
+    const transInfo = [
+      { id: 'selectSchedule', recvDataset: 'ds_schedule', sqlId: 'kr.co.codefarm.svcm.cs.main.selectSchedule', fileOptions: null },
+    ];
+    const result = await NexacroClient.postService('/cs/main', {
+      variables: {
+        TRANS_INFO: JSON.stringify(transInfo),
+        SYSTEM_LOGGING: 'N',
+        SYSTEM_CHECK_SCHE: 'N',
+      },
+    });
+    const code = result.errorCode || '0';
+    if (isSessionErrorCode(code)) throw new HsctisSessionError();
+    if (code !== '0' && code !== '200') throw new Error(`신청 기간 조회 실패 [${code}] ${result.errorMsg || ''}`.trim());
+    return parseApplicationPeriods(result);
   }
 
   /**

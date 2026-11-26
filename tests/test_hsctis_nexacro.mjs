@@ -2858,8 +2858,114 @@ console.log('\nTest 46: Homepage schedule & board notices...');
   console.log('  -> Test 46 Homepage schedule & notices PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 47: 종합정보 신청·조회 기간 (cs.main selectSchedule) 해석·알림 판단 — 앱 동기화에는 아직 연결 안 함
+// -------------------------------------------------------------
+console.log('\nTest 47: HSCTIS application periods...');
+{
+  const ap = await import('../src/utils/applicationPeriods.ts');
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { NexacroClient, parseDatasets } = await import('../src/services/nexacroClient.js');
+
+  // 2026-11-26 실제 응답에서 고른 행 (지난 학기, 상시, 종료일 오타, 대학원·교수, 학기 전체 기간 포함)
+  const R = (YEAR, SMST, SCHE_GBCD, SCHE_GBNM, FRDT, TODT, WORK_GB, SCHE_MENU_CD = '') => ({ YEAR, SMST, SCHE_GBCD, SCHE_GBNM, FRDT, TODT, WORK_GB, SCHE_MENU_CD });
+  const rows = [
+    R('2018', '1', '0151', '[학부생서비스] 등록금납부결과기간(학부)', '20200101', '22031231', 'IS', '868'),
+    R('2026', '2', '0215', '[] 특화전공신청기간', '20261126', '20261204', ''),
+    R('2026', '2', '0066', '[학부생서비스] 강의평가(기말)', '20261202', '20261223', 'IS', '181'),
+    R('2026', '2', '0218', '[학부생서비스] SW중심대학-포인트장학신청기간', '20261204', '20261211', 'IS', '278'),
+    R('2026', '2', '0040', '[학부생서비스] 성적이의신청(학부)', '20261224', '20261228', 'IS', '306'),
+    R('2026', '2', '0206', '[대학원생서비스] 성적이의신청(대학원)', '20261224', '20261228', 'IG'),
+    R('2026', '2', '0047', '[교수서비스] 성적입력(학부)', '20261215', '20261223', 'IP', '306'),
+    R('2026', '2', '0204', '[학부생서비스] 포인트장학신청기간', '20261226', '20260102', 'IS', '278'),
+    R('2026', '2', '0091', '[학부생서비스] 복수전공결과조회기간', '20261117', '20261130', 'IS', '142'),
+    R('2026', '2', '0116', '[학부생서비스] 휴학결과조회기간', '20260901', '20270228', 'IS', '142'),
+    R('2026', '2', '0013', '[학적] 개강일', '20260901', '20270228', 'US', '142'),
+    R('2026', '1', '0040', '[학부생서비스] 성적이의신청(학부)', '20260620', '20260624', 'IS', '306'),
+    R('2026', '2', '0214', '[학부생서비스] 성적이의신청결과조회기간', '20261224', '20261229', 'IS', '306'),
+    R('2026', '2', '0230', '[] 학부-강의평가총괄표(하위10%공개)', '20261230', '20260106', ''),
+  ];
+  const result = { parameters: {}, datasets: { output1: rows }, errorCode: '0', errorMsg: '' };
+  const periods = ap.parseApplicationPeriods(result);
+  assert.strictEqual(periods.length, rows.length);
+  const by = (code, y = '2026', s = '2') => periods.find(p => p.code === code && p.year === y && p.semester === s);
+  assert.deepStrictEqual(by('0215'), {
+    id: '0215_2026_2_20261126', code: '0215', name: '특화전공신청기간', group: '', target: '', year: '2026', semester: '2',
+    startDate: '2026-11-26', endDate: '2026-12-04', menuCd: '', always: false, endDateFixed: false,
+  });
+  assert.strictEqual(by('0151', '2018', '1').always, true);
+  assert.strictEqual(by('0066').group, '학부생서비스');
+  // 종료일 오타: 20261226 ~ 20260102 → 2027-01-02
+  assert.deepStrictEqual([by('0204').endDate, by('0204').endDateFixed], ['2027-01-02', true]);
+  assert.deepStrictEqual(ap.fixEndDate('20261223', '20260112'), { endDate: '20270112', fixed: true });
+  assert.deepStrictEqual(ap.fixEndDate('20260301', '20261231'), { endDate: '20261231', fixed: false });
+
+  // 학부생 대상만: 대학원(IG)·교수(IP)·학사 기준일(US) 제외
+  const student = ap.filterStudentPeriods(periods).map(p => p.code + '_' + p.semester);
+  assert.ok(!student.includes('0206_2') && !student.includes('0047_2') && !student.includes('0013_2'));
+  assert.ok(student.includes('0215_2'), '대상이 빈칸인 학생 일정은 포함');
+  assert.ok(!student.includes('0230_2'), '대상이 빈칸이어도 교수·행정용(학부-…총괄표)은 제외');
+
+  // 마감 알림 (2026-11-26 09:00 기준): 신청·이의·평가·납부, 60일 이하, 마감 전, 상시·학기 전체 기간 제외
+  const now = new Date(2026, 10, 26, 9, 0).getTime();
+  const items = ap.buildPeriodReminderItems(periods, now);
+  assert.deepStrictEqual(items.map(i => i.title), [
+    '특화전공신청기간', 'SW중심대학-포인트장학신청기간', '강의평가(기말)', '성적이의신청(학부)', '포인트장학신청기간',
+  ]);
+  assert.strictEqual(items[0].kind, 'schedule');
+  assert.strictEqual(items[0].id, 'hs_period_0215_2026_2_20261126');
+  assert.strictEqual(items[0].deadlineMs, new Date(2026, 11, 4, 18, 0).getTime());
+  assert.strictEqual(items[0].deadlineStr, '11.26 ~ 12.04');
+  // 홈페이지 학사일정과 같은 날 끝나는 비슷한 일정은 빼기
+  const hpEvents = [{ id: '1', title: '성적조회·이의신청 및 정정기간', startDate: '2026-12-24', endDate: '2026-12-28', rawDate: '' }];
+  assert.ok(!ap.buildPeriodReminderItems(periods, now, hpEvents).some(i => i.title === '성적이의신청(학부)'));
+  assert.ok(ap.duplicatesHomepageEvent(by('0040'), hpEvents));
+  assert.ok(!ap.duplicatesHomepageEvent(by('0066'), [{ ...hpEvents[0], endDate: '2026-12-23' , title: '기말고사기간' }]));
+  assert.deepStrictEqual(ap.buildPeriodReminderItems(undefined, now), []);
+
+  // 시작 알림: 오늘 열려 있는 것 중 안 알린 것만 (복수전공결과조회·특화전공신청), 학기 전체 휴학결과조회 제외
+  const opened = ap.findNewlyOpenedPeriods(periods, [], now).map(p => p.name);
+  assert.deepStrictEqual(opened.sort(), ['복수전공결과조회기간', '특화전공신청기간']);
+  assert.deepStrictEqual(ap.findNewlyOpenedPeriods(periods, ['0215_2026_2_20261126', '0091_2026_2_20261117'], now), []);
+  assert.deepStrictEqual(ap.findNewlyOpenedPeriods(periods, [], new Date(2026, 11, 2, 9).getTime()).map(p => p.name).sort(),
+    ['강의평가(기말)', '특화전공신청기간']);
+
+  // 조회 요청: /cs/main 한 번, XML 응답 해석, 세션 오류는 HsctisSessionError
+  const origPost = NexacroClient.postService;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Root xmlns="http://www.nexacroplatform.com/platform/dataset">
+<Parameters><Parameter id="ErrorCode" type="int">0</Parameter><Parameter id="ErrorMsg" type="string">정상</Parameter></Parameters>
+<Dataset id="ds_schedule"><ColumnInfo><Column id="YEAR" type="string" size="256"/><Column id="SMST" type="string" size="256"/><Column id="SCHE_GBCD" type="string" size="256"/><Column id="SCHE_GBNM" type="string" size="256"/><Column id="FRDT" type="string" size="256"/><Column id="TODT" type="string" size="256"/><Column id="WORK_GB" type="string" size="256"/><Column id="SCHE_MENU_CD" type="string" size="256"/></ColumnInfo>
+<Rows><Row><Col id="YEAR">2026</Col><Col id="SMST">2</Col><Col id="SCHE_GBCD">0066</Col><Col id="SCHE_GBNM">[학부생서비스] 강의평가(기말)</Col><Col id="FRDT">20261202</Col><Col id="TODT">20261223</Col><Col id="WORK_GB">IS</Col><Col id="SCHE_MENU_CD">181</Col></Row></Rows></Dataset>
+</Root>`;
+  try {
+    let sent = null;
+    NexacroClient.postService = async (svc, opts) => { sent = { svc, vars: opts.variables }; return parseDatasets(xml); };
+    const live = await HsctisScraperService.getApplicationPeriods();
+    assert.strictEqual(sent.svc, '/cs/main');
+    assert.deepStrictEqual(JSON.parse(sent.vars.TRANS_INFO).map(t => t.sqlId), ['kr.co.codefarm.svcm.cs.main.selectSchedule']);
+    assert.deepStrictEqual(live.map(p => [p.name, p.startDate, p.endDate]), [['강의평가(기말)', '2026-12-02', '2026-12-23']]);
+
+    NexacroClient.postService = async () => ({ parameters: {}, datasets: {}, errorCode: 'SESSION_EXPIRED', errorMsg: '' });
+    const err = await HsctisScraperService.getApplicationPeriods().catch(e => e);
+    assert.ok(HsctisScraperService.isSessionError(err));
+    NexacroClient.postService = async () => ({ parameters: {}, datasets: {}, errorCode: '-1', errorMsg: 'x' });
+    const err2 = await HsctisScraperService.getApplicationPeriods().catch(e => e);
+    assert.ok(err2 instanceof Error && !HsctisScraperService.isSessionError(err2));
+
+    // 학사 동기화에서는 아직 부르지 않음
+    const calls = [];
+    NexacroClient.postService = async (svc) => { calls.push(svc); return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
+    await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
+    assert.ok(!calls.includes('/cs/main'), '데이터 수집은 연결하지 않음');
+  } finally {
+    NexacroClient.postService = origPost;
+  }
+  console.log('  -> Test 47 Application periods PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (46/46)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (47/47)');
 console.log('======================================================\n');
 
 

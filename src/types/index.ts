@@ -205,6 +205,25 @@ export interface ChapelInfo {
   seats: ChapelSeat[];
 }
 
+/**
+ * 종합정보 신청·조회 기간 (cs.main selectSchedule). 메뉴가 열리는 기간을 관리자가 등록한 값.
+ * 지난 학기 기록도 섞여 오고, 종료일 오타(시작보다 이른 해)·상시 메뉴(2100년 이후 종료)가 있음 → utils/applicationPeriods 참고
+ */
+export interface ApplicationPeriod {
+  id: string; // SCHE_GBCD_YEAR_SMST_FRDT
+  code: string; // SCHE_GBCD
+  name: string; // 앞의 "[학부생서비스] " 같은 분류를 뗀 이름
+  group: string; // 분류 (학부생서비스, 교수서비스, 학적, 빈칸 …)
+  target: string; // WORK_GB: IS 학부생, IG 대학원생, IP 교수, IA 조교, US·UL·UR 학사 일정, 빈칸
+  year: string;
+  semester: string; // 1·2 학기, 3·4 계절, 11~41은 생활관 등 기타 차수
+  startDate: string; // "YYYY-MM-DD"
+  endDate: string; // 오타를 고친 값
+  menuCd: string; // SCHE_MENU_CD (메뉴 코드 체계와 다를 수 있음)
+  always: boolean; // 종료일이 2100년 이후 → 상시 메뉴
+  endDateFixed: boolean; // 종료일이 시작일보다 앞서 해를 고쳤음
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
