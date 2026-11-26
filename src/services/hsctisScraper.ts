@@ -702,7 +702,10 @@ export class HsctisScraperService {
     }
 
     // 2. 학기별 평점 데이터셋 탐색 (output2, ds_smst)
-    const semesterGradeMap = new Map<string, { applied: number; acquired: number; gpa: number; name: string }>();
+    const semesterGradeMap = new Map<
+      string,
+      { applied: number; acquired: number; gpa: number; name: string; adjustedGpa?: number; warning?: boolean }
+    >();
     const smstCandidates = ['output2', 'ds_smst'];
     let smstDs: Array<Record<string, string>> | undefined;
     for (const name of smstCandidates) {
@@ -741,6 +744,10 @@ export class HsctisScraperService {
             acquired: parseCredits(row['COPL_PNT'] || row['SEM_GET_PNT'] || 0),
             gpa: Number(row['SMST_RAT_AVRG'] || row['COPL_RAT_AVRG'] || row['SEM_GPA'] || 0),
             name: semName,
+            // 성적 화면 열: COPL_RAT_AVRG=평점평균, SMST_RAT_AVRG=최초평점평균(F·포기·재수강 포함, 학사경고 기준), SCHA_WARN_YN=학사경고
+            adjustedGpa: row['COPL_RAT_AVRG'] != null && row['COPL_RAT_AVRG'] !== '' ? Number(row['COPL_RAT_AVRG']) : undefined,
+            // 경고가 없으면 빈 값으로 옴(2026-10 HAR). 열 자체가 없을 때만 undefined
+            warning: 'SCHA_WARN_YN' in row ? /^(Y|1)$|경고/i.test(String(row['SCHA_WARN_YN'] ?? '').trim()) : undefined,
           });
         }
       }
@@ -780,10 +787,13 @@ export class HsctisScraperService {
           semesterMap.set(semKey, {
             year,
             semester,
+            semesterCode: smstGb,
             appliedCredits: semMeta?.applied || parseCredits(row['SEM_REQ_PNT'] || 0),
             acquiredCredits: semMeta?.acquired || parseCredits(row['SEM_GET_PNT'] || 0),
             semesterGpa: semMeta?.gpa || Number(row['SEM_GPA'] || 0),
             percentile: Number(row['SEM_SCORE_100'] || 0),
+            ...(semMeta?.adjustedGpa != null ? { adjustedGpa: semMeta.adjustedGpa } : {}),
+            ...(semMeta?.warning != null ? { academicWarning: semMeta.warning } : {}),
             subjects: [],
           });
         }

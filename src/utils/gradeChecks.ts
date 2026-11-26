@@ -1,0 +1,170 @@
+import type { GradeSubject, GradeSummary, SemesterGrade, StudentRecord } from '../types';
+
+/**
+ * 기존 성적 데이터(um72_0272005)로 하는 학사 규정 점검. 새 요청 없음.
+ * 규정 출처: 홈페이지 학사안내(재수강 4915, 학사경고 4920, 계절학기 4921, 조기졸업 4937, 전과 4924) — docs/research-2026-11.md
+ * 화면 연결 전이라 아직 어디서도 부르지 않음.
+ */
+
+/** 재수강 가능 성적 (C+ 이하) */
+export const RETAKE_ELIGIBLE_GRADES = ['C+', 'C0', 'C', 'D+', 'D0', 'D', 'F'];
+/** 동일 과목 재수강 횟수 한도 (필수과목은 예외) */
+export const RETAKE_MAX_TIMES = 2;
+/** 재수강 시 받을 수 있는 최고 성적 */
+export const RETAKE_GRADE_CAP = 'A0';
+/** 학기 최초평점평균이 이 값 미만이면 학사경고 */
+export const WARNING_GPA = 1.5;
+/** 연속 학사경고 이 횟수면 제적 */
+export const DISMISSAL_CONSECUTIVE = 3;
+export const TRANSFER_MIN_GPA = 2.5;
+export const EARLY_GRADUATION_MIN_GPA = 4.2;
+export const EARLY_GRADUATION_MIN_GPA_OLD = 4.0; // 2015학년도 이전 입학
+export const SEASONAL_TERM_LIMIT = 6;
+export const SEASONAL_TOTAL_LIMIT = 21;
+
+/**
+ * 계절학기 판별. 정규학기는 SMST_GBCD 1·2, 이름 "2024-1학기"(2026-10 HAR). 계절학기 코드·이름은 실제 데이터로
+ * 확인하지 못해, 이름에 계절 단어가 있거나 코드가 1·2·Z가 아니면 계절학기로 봄
+ */
+const SEASONAL_RE = /계절|여름|겨울|하계|동계/;
+
+export const isSeasonalSemester = (sem: SemesterGrade) =>
+  SEASONAL_RE.test(sem.semester || '') || (!!sem.semesterCode && !/^[12Z]$/i.test(sem.semesterCode.trim()));
+
+const termLabel = (sem: SemesterGrade) => [sem.year, sem.semester].filter(Boolean).join(' ');
+
+/** 성적이 아직 안 나온(평점·과목 성적이 모두 비어 있는) 학기 */
+function isPending(sem: SemesterGrade): boolean {
+  if (sem.academicWarning) return false;
+  if (sem.semesterGpa > 0) return false;
+  return !sem.subjects.some(s => /^[A-DF][+0]?$/i.test(s.grade.trim()));
+}
+
+export interface RetakeCandidate {
+  subjCode: string;
+  subjNm: string;
+  compDiv: string;
+  credits: number;
+  grade: string; // 가장 최근 성적
+  term: string; // 가장 최근 수강 학기
+  timesTaken: number; // 같은 과목을 들은 횟수
+  retakesLeft: number | null; // 남은 재수강 횟수. 필수과목은 제한이 없어 null
+}
+
+/**
+ * 재수강 가능 과목: 같은 과목(코드, 없으면 이름)의 가장 최근 성적이 C+ 이하인 것.
+ * 재수강 횟수 한도를 다 쓴 과목은 뺌. 학기 배열은 서버가 준 순서(오래된 학기 먼저)를 따른다고 가정.
+ */
+export function findRetakeCandidates(summary: GradeSummary | null | undefined): RetakeCandidate[] {
+  const byKey = new Map<string, { latest: GradeSubject; term: string; times: number }>();
+  for (const sem of summary?.semesters || []) {
+    for (const sub of sem.subjects) {
+      const key = (sub.subjCode || sub.subjNm || '').trim();
+      if (!key) continue;
+      const prev = byKey.get(key);
+      byKey.set(key, { latest: sub, term: termLabel(sem), times: (prev?.times || 0) + 1 });
+    }
+  }
+  const out: RetakeCandidate[] = [];
+  for (const { latest, term, times } of byKey.values()) {
+    const grade = latest.grade.trim().toUpperCase();
+    if (!RETAKE_ELIGIBLE_GRADES.includes(grade)) continue;
+    const required = /필수/.test(latest.compDiv);
+    const retakesLeft = required ? null : Math.max(0, RETAKE_MAX_TIMES - (times - 1));
+    if (retakesLeft === 0) continue;
+    out.push({
+      subjCode: latest.subjCode,
+      subjNm: latest.subjNm,
+      compDiv: latest.compDiv,
+      credits: latest.credits,
+      grade,
+      term,
+      timesTaken: times,
+      retakesLeft,
+    });
+  }
+  // F 먼저, 그다음 낮은 성적 순
+  const rank = (g: string) => RETAKE_ELIGIBLE_GRADES.length - RETAKE_ELIGIBLE_GRADES.indexOf(g);
+  return out.sort((a, b) => rank(a.grade) - rank(b.grade));
+}
+
+export interface AcademicWarningStatus {
+  warnedTerms: string[]; // 학사경고 받은 학기
+  consecutive: number; // 가장 최근 정규학기부터 연속 경고 횟수
+  dismissalRisk: boolean; // 다음 학기에 또 받으면 제적
+  fromServer: boolean; // 서버 판정(SCHA_WARN_YN)을 썼는지. false면 평점으로 추정
+}
+
+/** 학사경고 이력. 서버의 학사경고 열이 있으면 그대로, 없으면 최초평점평균 1.50 미만으로 판단. 계절학기·성적 미확정 학기는 제외 */
+export function checkAcademicWarnings(summary: GradeSummary | null | undefined): AcademicWarningStatus {
+  const regular = (summary?.semesters || []).filter(s => !isSeasonalSemester(s) && !isPending(s));
+  const fromServer = regular.some(s => s.academicWarning != null);
+  const warned = regular.map(s =>
+    s.academicWarning != null ? s.academicWarning : s.semesterGpa > 0 && s.semesterGpa < WARNING_GPA
+  );
+  let consecutive = 0;
+  for (let i = warned.length - 1; i >= 0 && warned[i]; i--) consecutive++;
+  return {
+    warnedTerms: regular.filter((_, i) => warned[i]).map(termLabel),
+    consecutive,
+    dismissalRisk: consecutive === DISMISSAL_CONSECUTIVE - 1,
+    fromServer,
+  };
+}
+
+export interface GpaStanding {
+  gpa: number; // 누적 평점(성적조회 총평점)
+  transferEligible: boolean; // 전과 평점 기준(2.5) 충족. 전입학과 전공 2과목 이수로도 가능
+  earlyGraduation: {
+    minGpa: number;
+    gpaOk: boolean;
+    inWindow: boolean | null; // 6~7학기 차인지. 이수 학기를 모르면 null
+  };
+}
+
+/** 평점 기준 점검. admissionYear를 주면 2015 이전 입학의 조기졸업 기준(4.0)을 씀 */
+export function checkGpaStanding(
+  summary: GradeSummary | null | undefined,
+  record?: StudentRecord | null,
+  admissionYear?: number
+): GpaStanding {
+  const gpa = Number(summary?.totalGpa) || 0;
+  const minGpa = admissionYear && admissionYear < 2015 ? EARLY_GRADUATION_MIN_GPA_OLD : EARLY_GRADUATION_MIN_GPA;
+  const completed = record?.completedSemesters || 0;
+  return {
+    gpa,
+    transferEligible: gpa >= TRANSFER_MIN_GPA,
+    earlyGraduation: {
+      minGpa,
+      gpaOk: gpa >= minGpa,
+      // 6학기 또는 7학기 이수 후 조기졸업 → 현재 이수 학기 5~7이면 대상 시기
+      inWindow: completed > 0 ? completed >= 5 && completed <= 7 : null,
+    },
+  };
+}
+
+export interface SeasonalSummary {
+  terms: { term: string; credits: number; overTermLimit: boolean }[];
+  totalCredits: number;
+  remaining: number; // 누적 한도까지 남은 학점
+  eligible: boolean | null; // 3학기 이상 재학생(2학기 이상 이수)인지. 모르면 null
+}
+
+/** 계절학기 누적 학점 (신청학점 기준, 없으면 과목 학점 합) */
+export function summarizeSeasonal(
+  summary: GradeSummary | null | undefined,
+  record?: StudentRecord | null
+): SeasonalSummary {
+  const terms = (summary?.semesters || []).filter(isSeasonalSemester).map(s => {
+    const credits = s.appliedCredits || s.subjects.reduce((a, x) => a + (x.credits || 0), 0);
+    return { term: termLabel(s), credits, overTermLimit: credits > SEASONAL_TERM_LIMIT };
+  });
+  const totalCredits = terms.reduce((a, t) => a + t.credits, 0);
+  const completed = record?.completedSemesters || 0;
+  return {
+    terms,
+    totalCredits,
+    remaining: Math.max(0, SEASONAL_TOTAL_LIMIT - totalCredits),
+    eligible: completed > 0 ? completed >= 2 : null,
+  };
+}

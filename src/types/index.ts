@@ -120,10 +120,13 @@ export interface GradeSubject {
 
 export interface SemesterGrade {
   year: string;
-  semester: string;
+  semester: string; // SHYR_SMST (예: "2024-1학기")
+  semesterCode?: string; // SMST_GBCD. 정규학기는 1·2
   appliedCredits: number;
   acquiredCredits: number;
-  semesterGpa: number;
+  semesterGpa: number; // 성적 화면의 '최초평점평균'(SMST_RAT_AVRG, F·포기·재수강 포함). 학사경고 기준
+  adjustedGpa?: number; // 성적 화면의 '평점평균'(COPL_RAT_AVRG, 재수강 제외)
+  academicWarning?: boolean; // 서버가 판정한 학사경고 여부(SCHA_WARN_YN). 이전 데이터에는 없음
   percentile?: number;
   subjects: GradeSubject[];
 }

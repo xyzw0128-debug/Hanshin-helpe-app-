@@ -3160,8 +3160,86 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
   console.log('  -> Test 49 Student record & leave PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 50: 기존 성적으로 하는 학사 규정 점검 — 재수강 가능 과목·학사경고·평점 기준·계절학기 (새 요청 없음)
+// -------------------------------------------------------------
+console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, seasonal)...');
+{
+  const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
+  const { parseDatasets } = await import('../src/services/nexacroClient.js');
+  const gc = await import('../src/utils/gradeChecks.ts');
+
+  // 실제 HAR: 학사경고 열은 경고 없을 때 빈 값 → false, 평점평균·학기 코드 저장
+  const gradesHar = harFile('hsctis.hs.ac.kr_Archive [26-10-01 00-54-54].har');
+  if (fs.existsSync(gradesHar)) {
+    const text = JSON.parse(fs.readFileSync(gradesHar, 'utf8')).log.entries.find(
+      e => e.request.method === 'POST' && e.request.url.endsWith('/um/um72_0272005')
+    ).response.content.text;
+    const grades = HsctisScraperService['parseGradesData'](parseDatasets(text));
+    assert.ok(grades.semesters.length > 0);
+    for (const sem of grades.semesters) {
+      assert.strictEqual(sem.academicWarning, false);
+      assert.strictEqual(typeof sem.adjustedGpa, 'number');
+      assert.ok(['1', '2'].includes(sem.semesterCode));
+      assert.strictEqual(gc.isSeasonalSemester(sem), false);
+    }
+    const w = gc.checkAcademicWarnings(grades);
+    assert.deepStrictEqual([w.warnedTerms, w.consecutive, w.fromServer], [[], 0, true]);
+    assert.strictEqual(gc.summarizeSeasonal(grades).totalCredits, 0);
+  } else {
+    console.log('  (성적 HAR 없음 — 실제 응답 확인 건너뜀)');
+  }
+
+  const sub = (subjCode, subjNm, grade, compDiv = '전공선택', credits = 3) => ({ subjCode, subjNm, compDiv, credits, grade });
+  const sem = (year, semester, semesterCode, semesterGpa, subjects, extra = {}) => ({
+    year, semester, semesterCode, semesterGpa, appliedCredits: subjects.reduce((a, s) => a + s.credits, 0), acquiredCredits: 0, subjects, ...extra,
+  });
+  const summary = {
+    totalAppliedCredits: 0, totalAcquiredCredits: 0, totalGpa: 2.6,
+    semesters: [
+      sem('2023', '2023-1학기', '1', 1.2, [sub('A1', '자료구조', 'F'), sub('B1', '경영학원론', 'D+'), sub('R1', '채플', 'F', '교양필수', 0.5)]),
+      sem('2023', '2023-여름계절학기', '3', 2.0, [sub('A1', '자료구조', 'D0'), sub('C1', '통계', 'C0')]),
+      sem('2023', '2023-2학기', '2', 1.4, [sub('A1', '자료구조', 'C+'), sub('R1', '채플', 'F', '교양필수', 0.5), sub('D1', '회계', 'B+')]),
+      sem('2024', '2024-1학기', '1', 1.3, [sub('E1', '마케팅', 'C+'), sub('R1', '채플', 'F', '교양필수', 0.5)]),
+      sem('2024', '2024-겨울학기', '4', 0, [sub('F1', '글쓰기', 'A0'), sub('G1', '영어', 'B0'), sub('H1', '수학', 'B0', '교양선택', 1)]),
+      sem('2024', '2024-2학기', '2', 0, [sub('I1', '재무관리', '')]), // 성적 미확정 학기
+    ],
+  };
+
+  // 재수강: A1은 3번 들어 횟수 소진(제외), R1은 필수라 제한 없음, B1·C1·E1 가능
+  const rc = gc.findRetakeCandidates(summary);
+  assert.deepStrictEqual(rc.map(c => c.subjCode), ['R1', 'B1', 'C1', 'E1']);
+  assert.deepStrictEqual(rc.find(c => c.subjCode === 'R1'), { subjCode: 'R1', subjNm: '채플', compDiv: '교양필수', credits: 0.5, grade: 'F', term: '2024 2024-1학기', timesTaken: 3, retakesLeft: null });
+  assert.strictEqual(rc.find(c => c.subjCode === 'B1').retakesLeft, 2);
+  assert.ok(!rc.some(c => c.subjCode === 'D1' || c.subjCode === 'F1'), 'B+ 이상은 대상 아님');
+
+  // 학사경고: 서버 열이 없으면 평점(1.50 미만)으로, 계절학기·미확정 학기 제외 → 정규 3학기 연속
+  const w = gc.checkAcademicWarnings(summary);
+  assert.deepStrictEqual(w, { warnedTerms: ['2023 2023-1학기', '2023 2023-2학기', '2024 2024-1학기'], consecutive: 3, dismissalRisk: false, fromServer: false });
+  // 서버 판정이 있으면 평점보다 우선
+  const withServer = { ...summary, semesters: summary.semesters.map((s, i) => (i === 3 ? { ...s, academicWarning: false } : i === 2 ? { ...s, academicWarning: true } : s)) };
+  assert.deepStrictEqual([gc.checkAcademicWarnings(withServer).consecutive, gc.checkAcademicWarnings(withServer).fromServer], [0, true]);
+  const two = { ...summary, semesters: summary.semesters.slice(0, 3) };
+  assert.deepStrictEqual([gc.checkAcademicWarnings(two).consecutive, gc.checkAcademicWarnings(two).dismissalRisk], [2, true]);
+
+  // 평점 기준
+  const st = gc.checkGpaStanding(summary, { completedSemesters: 6 });
+  assert.deepStrictEqual(st, { gpa: 2.6, transferEligible: true, earlyGraduation: { minGpa: 4.2, gpaOk: false, inWindow: true } });
+  assert.strictEqual(gc.checkGpaStanding({ ...summary, totalGpa: 4.1 }, null, 2014).earlyGraduation.gpaOk, true, '2015 이전 입학은 4.0');
+  assert.strictEqual(gc.checkGpaStanding(summary).earlyGraduation.inWindow, null);
+
+  // 계절학기: 여름(코드 3, 이름) 6학점 + 겨울(코드 4) 7학점 → 한 학기 한도 초과 표시, 누적 13
+  const se = gc.summarizeSeasonal(summary, { completedSemesters: 1 });
+  assert.deepStrictEqual(se, {
+    terms: [{ term: '2023 2023-여름계절학기', credits: 6, overTermLimit: false }, { term: '2024 2024-겨울학기', credits: 7, overTermLimit: true }],
+    totalCredits: 13, remaining: 8, eligible: false,
+  });
+  assert.strictEqual(gc.isSeasonalSemester({ semester: '2학기', semesterCode: 'Z' }), false);
+  console.log('  -> Test 50 Grade checks PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (49/49)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (50/50)');
 console.log('======================================================\n');
 
 
