@@ -213,6 +213,8 @@ export class HsctisAuthService {
     const lmsUserNo = LmsAuthService.getUserNo();
     let resolvedStudentNo = lmsUserNo || userId;
     let resolvedStudentName = LmsAuthService.getUserName() || '';
+    // 새 로그인에서 사용자 정보 응답이 실패해도 이전 로그인의 학적 요약이 남지 않도록
+    this.studentRecord = null;
     const RS = '\x1e';
 
     const hsctisCookies = [
