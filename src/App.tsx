@@ -5,6 +5,7 @@ import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState 
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
 import { useLmsSync, syncDeadlineReminders } from './hooks/useLmsSync';
+import { HOMEPAGE_BOARDS } from './services/homepageScraper';
 import {
   configureBackgroundSync,
   restoreLmsSession,
@@ -197,6 +198,26 @@ export const App: React.FC = () => {
     return true;
   }, []);
 
+  /**
+   * 상단 ‹ 버튼: 안드로이드 뒤로가기와 같게 같은 탭 안에서 온 화면이 있으면 그리로(규정 → 학업 점검),
+   * 없으면 탭 안의 위 화면으로 (홈을 거쳐 온 과목 상세 → 과목 목록)
+   */
+  const goBackInTab = () => {
+    const h = navHistoryRef.current;
+    const cur = viewRef.current;
+    const prev = h[h.length - 1];
+    if (!prev || prev.tab !== cur.tab) {
+      goUp();
+      return;
+    }
+    const rest = h.slice(0, -1);
+    navHistoryRef.current = rest;
+    setNavHistory(rest);
+    const next = restoreView(cur, prev);
+    viewRef.current = next;
+    applyView(next);
+  };
+
   // 하단 탭 누르기: 다른 탭이면 그 탭으로, 지금 탭이면 맨 위로 + 루트 화면으로 (과목 상세 → 과목 목록)
   const contentRef = useRef<HTMLDivElement>(null);
   const pressTab = (tab: MainTab) => {
@@ -213,6 +234,9 @@ export const App: React.FC = () => {
     applyView(v);
     academicSyncFailedRef.current = false;
     pendingOpenItemRef.current = null;
+    setSchoolBoard('all');
+    setRuleFocus(null);
+    setSelectedSchedule(null);
   }, []);
 
   const openCourse = (id: string) => {
@@ -237,6 +261,7 @@ export const App: React.FC = () => {
     setSubpages([]);
     setSelectedAssignment(null);
     setSelectedNotice(null);
+    setSelectedSchedule(null);
     setLmsQuery(null);
     resetView();
     setLoginNotice(CREDENTIALS_REJECTED_NOTICE);
@@ -295,9 +320,12 @@ export const App: React.FC = () => {
   const [lmsQuery, setLmsQuery] = useState<string | null>(null);
   // 올리면 할 일·소식 목록을 새로 그려 거르기를 처음으로 (알림으로 열 때)
   const [listResetKey, setListResetKey] = useState(0);
+  // 새 공지 묶음 알림으로 열면 과목 공지를 안 읽음만으로 (docs/ia-redesign.md 4.2)
+  const [noticeUnreadFirst, setNoticeUnreadFirst] = useState(false);
   useBackHandler(lmsQuery !== null && isLmsTab, () => setLmsQuery(null));
   useEffect(() => {
     setLmsQuery(null);
+    if (activeTab !== 'news') setNoticeUnreadFirst(false); // 다시 소식에 올 때는 보통 목록으로
   }, [activeTab]);
 
   const openSubpage = (page: Subpage) => setSubpages(prev => [...prev, page]);
@@ -472,6 +500,10 @@ export const App: React.FC = () => {
       const academicData = {
         ...fetched,
         studentRecord: fetched.studentRecord ?? prev?.studentRecord ?? null,
+        // 성적·졸업 진단·채플 중 일부만 실패했으면 그 부분은 이전 값 (모두 실패면 위에서 오류)
+        gradeSummary: fetched.gradeSummary ?? prev?.gradeSummary ?? null,
+        graduation: fetched.graduation ?? prev?.graduation ?? null,
+        chapel: fetched.chapel ?? prev?.chapel ?? null,
         // 등록금은 조회 기간이 아니면 빈 목록이 오므로 마지막으로 본 값을 남겨 둠 (설계 3.5)
         tuition:
           fetched.tuition && !fetched.tuition.available && !fetched.tuition.payments.length && prev?.tuition?.payments.length
@@ -612,7 +644,7 @@ export const App: React.FC = () => {
     if (target.tab === 'todo') goTo({ tab: 'todo', todoSub: target.sub });
     else if (target.tab === 'academics') goTo({ tab: 'academics', ...(target.sub ? { academic: target.sub } : {}) });
     else if (target.tab === 'classes') goTo({ tab: 'classes', classesSub: 'timetable', courseId: null });
-    else goTo({ tab: target.tab });
+    else goTo({ tab: 'news', newsSub: 'notices' });
   };
 
   const changeLmsSub = (sub: ViewState['todoSub'] | ViewState['newsSub']) => {
@@ -735,11 +767,17 @@ export const App: React.FC = () => {
     } else if (pending.kind === 'school') {
       // hp_<게시판>_<글번호>: 그 게시판 칩을 고르고, 목록에 있으면 원문을 연다
       const m = /^hp_(\d+)_(\d+)$/.exec(pending.itemId);
-      pendingOpenItemRef.current = null;
-      if (m) {
-        setSchoolBoard(m[1]);
+      if (!m) {
+        pendingOpenItemRef.current = null;
+      } else {
+        // 모르는 게시판 번호면 전체로 (없는 칩이 골라져 빈 목록이 되지 않게)
+        setSchoolBoard(HOMEPAGE_BOARDS.some(b => b.id === m[1]) ? m[1] : 'all');
         const n = (st.homepage?.notices?.[m[1]] || []).find(x => x.artclNo === m[2]);
-        if (n) openExternal(n.url);
+        // 아직 받지 않은 새 글이면 홈페이지 갱신 뒤 다시 찾음 (아래 state.homepage 효과)
+        if (n) {
+          pendingOpenItemRef.current = null;
+          openExternal(n.url);
+        }
       }
     } else if (pending.kind === 'schedule') {
       const item = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods).find(x => x.id === pending.itemId);
@@ -771,6 +809,8 @@ export const App: React.FC = () => {
     setLmsQuery(null);
     // 할 일·소식 목록의 과목·상태·안 읽음 거르기를 풀어 알림으로 온 항목이 목록에 보이게
     if (r.view.tab === 'todo' || r.view.tab === 'news') setListResetKey(k => k + 1);
+    setNoticeUnreadFirst(r.view.tab === 'news' && r.view.newsSub === 'notices' && !t.itemId);
+    setRuleFocus(null);
     if (r.view.tab === 'home') goHome();
     else goTo(r.view);
     pendingOpenItemRef.current = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
@@ -793,9 +833,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (wasSyncingRef.current && !isSyncing) {
       tryOpenPendingItem();
-      // 동기화 뒤에도 없으면 포기 (나중에 뜬금없이 열리지 않게). 목록은 이미 열려 있음 (설계 4.2)
-      if (pendingOpenItemRef.current) showToast('항목을 찾을 수 없어요. 삭제됐거나 기간이 끝났을 수 있어요.');
-      pendingOpenItemRef.current = null;
+      // 동기화 뒤에도 없으면 포기 (나중에 뜬금없이 열리지 않게). 목록은 이미 열려 있음 (설계 4.2).
+      // 학교 공지·일정은 홈페이지 갱신이 LMS 동기화보다 늦게 끝나므로 조금 더 기다렸다가 판단
+      const giveUp = () => {
+        if (pendingOpenItemRef.current) showToast('항목을 찾을 수 없어요. 삭제됐거나 기간이 끝났을 수 있어요.');
+        pendingOpenItemRef.current = null;
+      };
+      const kind = pendingOpenItemRef.current?.kind;
+      if (kind === 'school' || kind === 'schedule') {
+        const waiting = pendingOpenItemRef.current;
+        setTimeout(() => pendingOpenItemRef.current === waiting && giveUp(), 15000);
+      } else {
+        giveUp();
+      }
     }
     wasSyncingRef.current = isSyncing;
   }, [isSyncing]);
@@ -977,7 +1027,7 @@ export const App: React.FC = () => {
             courseId={courseId}
             courseTab={courseTab}
             onCourseTabChange={setCourseTab}
-            onCloseCourse={goUp}
+            onCloseCourse={goBackInTab}
             isAcademicLoading={isAcademicSyncing}
             onRefreshAcademic={handleSyncAcademic}
             isSyncing={isSyncing}
@@ -989,7 +1039,7 @@ export const App: React.FC = () => {
         {activeTab === 'academics' && (
           <AcademicHubHeader
             screen={academicSub}
-            onBack={goUp}
+            onBack={goBackInTab}
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
@@ -1080,7 +1130,18 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'news' && newsSub === 'school' && (
-          <SchoolNoticeList homepage={state.homepage} board={schoolBoard} onBoardChange={setSchoolBoard} query={lmsQuery || ''} />
+          <SchoolNoticeList
+            homepage={state.homepage}
+            board={schoolBoard}
+            onBoardChange={setSchoolBoard}
+            query={lmsQuery || ''}
+            alertBoards={config.schoolBoardAlerts || []}
+            onToggleAlert={(id, on) => {
+              const cur = config.schoolBoardAlerts || [];
+              updateConfig({ schoolBoardAlerts: on ? [...cur.filter(x => x !== id), id] : cur.filter(x => x !== id) });
+              if (on && config.pushNotificationsEnabled === false) showToast('푸시 알림이 꺼져 있어 알림이 오지 않아요. 설정에서 켜 주세요.');
+            }}
+          />
         )}
         {activeTab === 'news' && newsSub === 'schedule' && (
           <ScheduleList items={scheduleItems} query={lmsQuery || ''} onOpen={setSelectedSchedule} />
@@ -1088,6 +1149,7 @@ export const App: React.FC = () => {
         {(activeTab === 'todo' || (activeTab === 'news' && newsSub === 'notices')) && (
           <LmsView
             key={`${activeTab}_${listResetKey}`}
+            initialUnreadOnly={activeTab === 'news' && noticeUnreadFirst}
             state={state}
             tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
             subTab={activeTab === 'todo' ? todoSub : newsSub}
@@ -1141,10 +1203,6 @@ export const App: React.FC = () => {
           )
         )}
 
-        {activeTab === 'classes' && classesSub === 'timetable' && state.academicData?.chapel?.enrolled && (
-          <ChapelCard chapel={state.academicData.chapel} />
-        )}
-
         {((activeTab === 'classes' && classesSub === 'timetable') ||
           (activeTab === 'academics' && (academicSub === 'grades' || academicSub === 'graduation'))) && (
           <Suspense fallback={<div className="h-40 bg-zinc-200/60 dark:bg-zinc-800/60 rounded-2xl animate-pulse" />}>
@@ -1158,6 +1216,11 @@ export const App: React.FC = () => {
             onReveal={() => setAcademicRevealed(true)}
           />
           </Suspense>
+        )}
+
+        {/* 채플 좌석은 시간표 아래 (docs/ia-redesign.md 3.4) */}
+        {activeTab === 'classes' && classesSub === 'timetable' && state.academicData?.chapel?.enrolled && (
+          <ChapelCard chapel={state.academicData.chapel} />
         )}
         </div>
       </div>

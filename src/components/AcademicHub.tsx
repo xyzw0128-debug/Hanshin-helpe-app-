@@ -191,7 +191,11 @@ export const AcademicHub: React.FC<{
           </React.Fragment>
         );
       } else if (shortAreas.length > 0) {
-        parts.push(<React.Fragment key="a">{shortAreas.map(c => c.label).join('·')} 학점 부족</React.Fragment>);
+        parts.push(
+          <React.Fragment key="a">
+            <Masked hidden={hidden}>{shortAreas.map(c => c.label).join('·')}</Masked> 학점 부족
+          </React.Fragment>
+        );
       }
       if (missing > 0) {
         parts.push(
@@ -220,6 +224,7 @@ export const AcademicHub: React.FC<{
 
   if (!hasAcademicData(academicData)) {
     return (
+      <div className="space-y-3.5">
       <div className="p-6 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl text-center shadow-sm space-y-3.5">
         <div>
           <h3 className="text-sm font-black text-zinc-900 dark:text-white">학사 정보</h3>
@@ -235,6 +240,15 @@ export const AcademicHub: React.FC<{
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
           {isLoading ? '처음 불러오는 중이에요 (몇 초 걸려요)' : '학사 정보 불러오기'}
         </button>
+      </div>
+      {/* 학사 규정은 앱 안 고정 데이터라 불러오기 전에도 볼 수 있음 */}
+      <button
+        onClick={() => onOpen('rules')}
+        className="w-full flex items-center gap-3 px-4 py-3.5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 text-left"
+      >
+        <span className="flex-1 text-sm font-bold text-zinc-900 dark:text-white">학사 규정</span>
+        <ChevronRight className="w-4 h-4 text-zinc-400" />
+      </button>
       </div>
     );
   }

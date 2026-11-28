@@ -237,7 +237,9 @@ export class HsctisScraperService {
     serviceId: string,
     menuCd: string,
     transInfo: object[],
-    extraVars: Record<string, string>
+    extraVars: Record<string, string>,
+    /** 재시도 뒤에도 실패 코드면 빈 응답 대신 오류로 (학사 하위 화면용 조회: 실패를 빈 목록으로 저장하지 않게) */
+    throwOnFail = false
   ): Promise<NexacroResult> {
     const send = () =>
       NexacroClient.postService(serviceId, {
@@ -261,7 +263,9 @@ export class HsctisScraperService {
     console.warn(`Nexacro ${serviceId} 실패 코드 [${code}] → 메뉴 초기화 후 1회 재시도`);
     await NexacroClient.initMenu(menuCd, true);
     const retry = await send();
-    if (isSessionErrorCode(retry.errorCode || '0')) throw new HsctisSessionError();
+    const retryCode = retry.errorCode || '0';
+    if (isSessionErrorCode(retryCode)) throw new HsctisSessionError();
+    if (throwOnFail && !isOk(retryCode)) throw new Error(`${serviceId} 조회 실패 [${retryCode}]`);
     return retry;
   }
 
@@ -404,12 +408,15 @@ export class HsctisScraperService {
    * 빈 값을 보내면 오류 없이 0행이 오므로 반드시 넣어야 한다
    */
   public static async getTuitionPayments(userId?: string, orgnGbcd = ORGN_UNDERGRAD): Promise<TuitionInfo> {
-    const activeUser = userId || HsctisAuthService.getLoggedInUser();
+    // 성적·시간표처럼 숫자 학번 (포털 아이디가 학번과 다른 학생도 있음)
+    const loginUser = userId || HsctisAuthService.getLoggedInUser();
+    const studentNo = this.resolveStudentNo(userId) || loginUser;
     const dt = await this.callMenuService(
       'ur61_0261002',
       MENU_TUITION,
       [{ id: 'select_dt', recvDataset: 'ds_dtYn', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select_dt', fileOptions: null }],
-      {}
+      {},
+      true
     );
     const dtRow = Object.values(dt.datasets || {}).find(r => r.length > 0 && 'DT_YN' in r[0]);
     if (!dtRow || String(dtRow[0].DT_YN) !== '1') return { available: false, payments: [] };
@@ -419,12 +426,13 @@ export class HsctisScraperService {
       MENU_TUITION,
       [{ id: 'select', recvDataset: 'ds_pmnt', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select', fileOptions: null }],
       {
-        crypto_STD_NO: safeBtoa(activeUser),
+        crypto_STD_NO: safeBtoa(studentNo),
         crypto_SBJT_CD: safeBtoa('000001'),
         crypto_ORGN_GBCD: safeBtoa(orgnGbcd),
-        crypto_SYSTEM_ID: safeBtoa(activeUser),
+        crypto_SYSTEM_ID: safeBtoa(loginUser),
         crypto_AUTH_APPL_YN: safeBtoa('0'),
-      }
+      },
+      true
     );
     return { available: true, payments: this.parseTuitionData(result) };
   }
@@ -462,7 +470,8 @@ export class HsctisScraperService {
       'ue61_0261006',
       MENU_SCHOLARSHIP,
       [{ id: 'select', recvDataset: 'ds_eflnPaym', sqlId: 'kr.co.codefarm.svcm.ue.ue61_0261006.select', fileOptions: null }],
-      {}
+      {},
+      true
     );
     return this.parseScholarshipData(result);
   }
@@ -501,7 +510,8 @@ export class HsctisScraperService {
       'us99_0299006',
       MENU_LEAVE_RESULT,
       [{ id: 'select', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299006.select', fileOptions: null }],
-      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) }
+      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) },
+      true
     );
     return parseLeaveRequests(result, 'leave');
   }
@@ -513,7 +523,8 @@ export class HsctisScraperService {
       'us99_0299008',
       MENU_RETURN_RESULT,
       [{ id: 'selectSrchRqst', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299008.selectSrchRqst', fileOptions: null }],
-      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') }
+      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') },
+      true
     );
     return parseLeaveRequests(result, 'return');
   }
@@ -530,7 +541,8 @@ export class HsctisScraperService {
         { id: 'selectMajr', recvDataset: 'ds_stdMajr', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectMajr', fileOptions: null },
         { id: 'selectChg', recvDataset: 'ds_scrgChg', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectChg', fileOptions: null },
       ],
-      {}
+      {},
+      true
     );
     return { changes: parseRecordChanges(result), majors: parseMajorRequests(result) };
   }
@@ -636,8 +648,8 @@ export class HsctisScraperService {
       studentRecord: HsctisAuthService.getStudentRecord(),
       tuition: ok(tuitionR as PromiseSettledResult<TuitionInfo>),
       scholarships: ok(scholarshipR as PromiseSettledResult<ScholarshipPayment[]>),
-      // 휴학·복학 중 하나라도 받았으면 받은 것만 합쳐 저장 (둘 다 실패면 이전 값 유지)
-      leaveRequests: leave || ret ? [...(leave || []), ...(ret || [])] : undefined,
+      // 휴학·복학 둘 다 받았을 때만 바꿈 (한쪽만 실패해도 그쪽 이전 기록을 지우지 않게 통째로 이전 값 유지)
+      leaveRequests: leave && ret ? [...leave, ...ret] : undefined,
       recordChanges: record?.changes,
       majorRequests: record?.majors,
       applicationPeriods: periods ? filterStudentPeriods(periods) : undefined,

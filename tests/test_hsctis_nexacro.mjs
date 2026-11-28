@@ -2870,12 +2870,12 @@ console.log('\nTest 46: Homepage schedule & board notices...');
     assert.strictEqual(calls.length, 0);
     assert.ok(!r2.changed);
 
-    // 3시간 뒤: 공지만 다시 (학사·장학 새 글은 알림 대상, 일반 게시판 새 글은 알리지 않음)
+    // 3시간 뒤: 공지만 다시. 새 글은 게시판 구분 없이 모두 돌려주고, 알릴지는 게시판별 설정(schoolBoardAlerts)으로 호출한 쪽이 거름
     boardRows = { '274': [row('338555', '새 학사 글'), row('338531', '분납 안내')], '275': [row('338000', '장학 안내')], '24': [row('999999', '일반 새 글')] };
     const r3 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 3 * 60 * 60 * 1000));
     assert.strictEqual(calls.length, 5);
     assert.ok(calls.every(c => c.includes('artclList')));
-    assert.deepStrictEqual(r3.newNotices.map(n => n.artclNo), ['338555']);
+    assert.deepStrictEqual(r3.newNotices.map(n => n.artclNo), ['999999', '338555']);
     assert.strictEqual(r3.data.lastSeenArtclNo['274'], 338555);
 
     // 게시판 요청이 모두 실패하면 이전 공지·시각 유지
@@ -3020,7 +3020,7 @@ console.log('\nTest 47: HSCTIS application periods...');
 }
 
 // -------------------------------------------------------------
-// Test 48: 등록금 납부 결과(1919)·장학 수혜 내역(2066) 요청·해석 — 앱 동기화에는 아직 연결 안 함
+// Test 48: 등록금 납부 결과(1919)·장학 수혜 내역(2066) 요청·해석 (학사 동기화에서 함께 조회)
 // -------------------------------------------------------------
 console.log('\nTest 48: Tuition payments & scholarships...');
 {
@@ -3044,7 +3044,16 @@ console.log('\nTest 48: Tuition payments & scholarships...');
         { REGI_YEAR: '2026', REGI_SMST_GBCD: '2', STD_NO: '202400001', STD_NM: '홍길동', SBJT_NM: '학과', SUM_TUTF: '3500000', SUM_SCHLSHIP_AMT: '0', PMNT_AMT: '3500000', PMNT_DT: '' },
       ] });
     };
-    const info = await HsctisScraperService.getTuitionPayments('202400001');
+    // 학번은 종합정보 로그인이 준 값이 먼저 → 앞 테스트에서 남은 값을 비우고 넘긴 값으로 확인
+    const { LmsAuthService } = await import('../src/services/lmsAuth.js');
+    const origStudentNo = HsctisAuthService.getStudentNo;
+    const origLmsNo = LmsAuthService.getUserNo;
+    HsctisAuthService.getStudentNo = () => '';
+    LmsAuthService.getUserNo = () => '';
+    const info = await HsctisScraperService.getTuitionPayments('202400001').finally(() => {
+      HsctisAuthService.getStudentNo = origStudentNo;
+      LmsAuthService.getUserNo = origLmsNo;
+    });
     assert.deepStrictEqual(sent.map(x => [x.svc, x.id, x.vars.SYSTEM_MENU_CD]), [
       ['ur61_0261002', 'select_dt', '1919'], ['ur61_0261002', 'select', '1919'],
     ]);
@@ -3102,6 +3111,19 @@ console.log('\nTest 48: Tuition payments & scholarships...');
     NexacroClient.postService = async (svc) => { calls.push(svc); return ok({}); };
     await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
     assert.ok(calls.includes('ur61_0261002') && calls.includes('ue61_0261006'), '등록금·장학도 학사 동기화에서 조회');
+
+    // 재시도 뒤에도 실패 코드면 빈 목록이 아니라 오류 → 저장할 때 이전 값 유지
+    const origInit = NexacroClient.initMenu;
+    NexacroClient.initMenu = async () => {};
+    NexacroClient.postService = async () => ({ parameters: {}, datasets: {}, errorCode: '-1', errorMsg: 'x' });
+    try {
+      const se = await HsctisScraperService.getScholarships().catch(e => e);
+      assert.ok(se instanceof Error && !HsctisScraperService.isSessionError(se), '장학 조회 실패는 오류');
+      const te = await HsctisScraperService.getTuitionPayments('202400001').catch(e => e);
+      assert.ok(te instanceof Error, '등록금 조회 기간 확인 실패도 오류 (조회 기간 아님으로 오인하지 않음)');
+    } finally {
+      NexacroClient.initMenu = origInit;
+    }
   } finally {
     NexacroClient.postService = origPost;
   }

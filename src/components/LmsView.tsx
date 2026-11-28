@@ -27,6 +27,8 @@ interface LmsViewProps {
   onMarkAllRead: (ids: string[]) => void;
   /** 검색어 (null = 검색 닫힘) */
   query: string | null;
+  /** 과목 공지를 안 읽음만으로 열기 (묶음 알림) */
+  initialUnreadOnly?: boolean;
 }
 
 /** 제목·과목명에서 찾기: 띄어 쓴 낱말이 모두 들어 있으면 일치 (대소문자·띄어쓰기 무시) */
@@ -187,8 +189,10 @@ export const NoticeList: React.FC<{
   query?: string;
   onOpenNotice: (n: NoticeItem) => void;
   onMarkAllRead: (ids: string[]) => void;
-}> = ({ notices, readNoticeIds, query, onOpenNotice, onMarkAllRead }) => {
-  const [unreadOnly, setUnreadOnly] = useState<'all' | 'unread'>('all');
+  /** 처음에 안 읽음만 보여 줄지 (새 공지 묶음 알림으로 열었을 때) */
+  initialUnreadOnly?: boolean;
+}> = ({ notices, readNoticeIds, query, onOpenNotice, onMarkAllRead, initialUnreadOnly }) => {
+  const [unreadOnly, setUnreadOnly] = useState<'all' | 'unread'>(initialUnreadOnly ? 'unread' : 'all');
   const q = (query || '').trim();
   const sorted = useMemo(
     () => [...notices].sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr)),
@@ -345,6 +349,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
   onOpenNotice,
   onMarkAllRead,
   query,
+  initialUnreadOnly,
 }) => {
   const q = (query || '').trim();
   // 과목 필터는 서브탭이 바뀔 때마다(다른 화면에서 이동해 온 경우 포함) "전체"로 초기화
@@ -377,9 +382,10 @@ export const LmsView: React.FC<LmsViewProps> = ({
   return (
     <div className="space-y-3.5">
       {/* 검색 중: 하위 탭별 결과 수 (하위 탭이 둘 이상일 때) */}
-      {q && tabs.length > 1 && (
+      {q && tabs.filter(t => t !== 'school' && t !== 'schedule').length > 1 && (
         <div className="flex flex-wrap gap-1.5 px-0.5">
-          {LMS_SUB_TABS.filter(t => tabs.includes(t.id)).map(t => (
+          {/* 학교 공지·일정은 이 화면이 그리지 않아 결과 수를 모르므로 뺌 */}
+          {LMS_SUB_TABS.filter(t => tabs.includes(t.id) && t.id !== 'school' && t.id !== 'schedule').map(t => (
             <button
               key={t.id}
               onClick={() => onSubTabChange(t.id)}
@@ -406,6 +412,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
           query={q}
           onOpenNotice={onOpenNotice}
           onMarkAllRead={onMarkAllRead}
+          initialUnreadOnly={initialUnreadOnly}
         />
       ) : (
         <TodoList

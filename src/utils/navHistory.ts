@@ -65,7 +65,8 @@ export function nextNavHistory(history: ViewState[], cur: ViewState, next: ViewS
  * 지금 화면을 기록에 넣지 않고(위로 간 뒤 뒤로가기가 방금 닫은 화면을 다시 열지 않게) 기록 끝의 위 화면도 꺼냄
  */
 export function upNavHistory(history: ViewState[], cur: ViewState, up: ViewState): ViewState[] {
-  const rest = history.filter(v => !sameView(v, cur));
+  // 같은 탭의 더 깊은 화면(학업 점검 → 규정에서 위로 가면 학업 점검)도 함께 빼서 루트에서 뒤로가기가 그 화면을 다시 열지 않게
+  const rest = history.filter(v => !sameView(v, cur) && !(v.tab === cur.tab && parentView(v)));
   return rest.length > 0 && sameView(rest[rest.length - 1], up) ? rest.slice(0, -1) : rest;
 }
 

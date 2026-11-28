@@ -105,6 +105,7 @@ export interface UserConfig {
   hideGrades?: boolean; // 성적 화면 평점 가리기
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   homeCards?: HomeCardSetting[]; // 홈 카드 순서 및 표시 여부
+  schoolBoardAlerts?: string[]; // 새 글 알림을 켠 홈페이지 게시판 id (기본 없음 = 모두 꺼짐)
 }
 
 export interface GradeSubject {

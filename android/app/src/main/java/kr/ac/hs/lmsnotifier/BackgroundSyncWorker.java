@@ -576,9 +576,14 @@ public class BackgroundSyncWorker extends Worker {
         }
 
         // 누르면 해당 목록으로 (한 건이면 그 항목을 바로 엶)
+        // 강의만이면 강의 목록, 과제·퀴즈만이면 과제·퀴즈 목록, 섞였으면 할 일 전체 (todo:all은 웹 1.4부터)
         boolean allLectures = true;
-        for (TodoItem item : newItems) allLectures &= "tab2".equals(item.tab);
-        String target = allLectures ? "todo:lectures" : "todo:assignments";
+        boolean noLectures = true;
+        for (TodoItem item : newItems) {
+            allLectures &= "tab2".equals(item.tab);
+            noLectures &= !"tab2".equals(item.tab);
+        }
+        String target = allLectures ? "todo:lectures" : noLectures ? "todo:assignments" : "todo:all";
         String itemId = newItems.size() == 1 && !allLectures ? first.id : null;
 
         // 항목 ID 기반 결정론적 알림 ID (재실행 시 같은 항목 알림은 덮어쓰기)

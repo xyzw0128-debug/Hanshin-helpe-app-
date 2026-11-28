@@ -1,3 +1,4 @@
+import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
 import { StudentProfile, UserConfig } from '../types';
@@ -224,6 +225,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onChange={v => onUpdate({ threeHourReminderEnabled: v })}
           disabled={!pushOn}
         />
+        {/* 학교 게시판 새 글: 게시판별, 기본 모두 꺼짐 (소식 > 학교 공지의 종과 같은 설정). 앱이 열려 동기화할 때 확인 */}
+        {HOMEPAGE_BOARDS.map(b => {
+          const on = (config.schoolBoardAlerts || []).includes(b.id);
+          return (
+            <ToggleRow
+              key={b.id}
+              title={`학교 ${b.name} 게시판 새 글`}
+              description="홈페이지 게시판. 앱을 열어 동기화할 때 확인해요"
+              checked={on}
+              onChange={v =>
+                onUpdate({
+                  schoolBoardAlerts: v
+                    ? [...(config.schoolBoardAlerts || []), b.id]
+                    : (config.schoolBoardAlerts || []).filter(id => id !== b.id),
+                })
+              }
+              disabled={!pushOn}
+            />
+          );
+        })}
       </div>
 
       <SectionTitle>백그라운드 동기화</SectionTitle>
@@ -336,7 +357,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <ToggleRow
           title="학사 정보 가리기"
-          description="학사 탭의 성적·졸업 진단을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
+          description="학사 탭의 성적·학적·등록금 등을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
           checked={config.hideGrades !== false}
           onChange={v => onUpdate({ hideGrades: v })}
         />

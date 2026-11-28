@@ -39,7 +39,9 @@ const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">{children}</p>
 );
 
-const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+const won = (n: number) => `${(Number(n) || 0).toLocaleString('ko-KR')}원`;
+/** 종합정보시스템 (학교 공개 주소. hsctisAuth를 불러오지 않으려고 따로 둠) */
+const HSCTIS_URL = 'https://hsctis.hs.ac.kr/';
 
 /** 가리기 중 하위 화면 대신 보여 줄 카드 (AcademicView의 성적·졸업 진단과 같은 동작) */
 export const HiddenCard: React.FC<{ onReveal: () => void }> = ({ onReveal }) => (
@@ -117,6 +119,9 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
         />
         {warn.warnedTerms.length > 0 && <Row label="받은 학기" value={warn.warnedTerms.join(', ')} />}
         {warn.dismissalRisk && <Note>다음 학기에 또 받으면 {DISMISSAL_CONSECUTIVE}회 연속으로 제적 대상이에요.</Note>}
+        {warn.consecutive >= DISMISSAL_CONSECUTIVE && (
+          <Note>연속 {warn.consecutive}회로 제적 기준({DISMISSAL_CONSECUTIVE}회)에 해당해요. 교무팀에 꼭 확인하세요.</Note>
+        )}
         <Note>
           학기 평점 {WARNING_GPA} 미만이면 학사경고{warn.fromServer ? ' (종합정보 판정 기준)' : ' (평점으로 추정, 종합정보 판정이 없을 때)'}.
         </Note>
@@ -126,9 +131,8 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
         {retake.length === 0 ? (
           <Note>C+ 이하인 과목이 없어요.</Note>
         ) : (
-          [...retake]
-            .sort((a, b) => a.grade.localeCompare(b.grade) * -1)
-            .map(c => (
+          // findRetakeCandidates가 이미 성적 낮은 순으로 줌
+          retake.map(c => (
               <Row
                 key={c.subjCode || c.subjNm}
                 label={`${c.subjNm} (${c.compDiv}, ${c.credits}학점)`}
@@ -146,6 +150,7 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
           value={standing.earlyGraduation.allowed === false ? '편입학자는 대상 아님' : standing.earlyGraduation.gpaOk ? '충족' : '미달'}
         />
         <RuleLink topic="dept-transfer" onOpenRule={onOpenRule} />
+        <RuleLink topic="early-graduation" onOpenRule={onOpenRule} />
       </Card>
       <Card title="계절학기">
         <Row label="들은 학점" value={`${seasonal.totalCredits} / ${SEASONAL_TOTAL_LIMIT}학점`} />
@@ -189,6 +194,13 @@ export const MultiMajorScreen: React.FC<ScreenProps> = ({ data, schedule, onOpen
         <Note>복수·융합전공은 {MULTI_MAJOR.minCompletedSemesters}학기 이상 이수 뒤 신청, 부전공은 {MULTI_MAJOR.minorCredits}학점 이상.</Note>
         {multi && <Note>{multi}</Note>}
         <RuleLink topic="multi-major" onOpenRule={onOpenRule} />
+        <button
+          onClick={() => openExternal(HSCTIS_URL)}
+          className="w-full flex items-center justify-between px-1 py-1 text-xs font-bold text-hs-700 dark:text-hs-300"
+        >
+          <span>종합정보에서 신청</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </button>
       </Card>
     </div>
   );
@@ -198,7 +210,8 @@ export const MultiMajorScreen: React.FC<ScreenProps> = ({ data, schedule, onOpen
 export const RecordScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSchedule, onOpenRule }) => {
   const r = data.studentRecord;
   const changes = data.recordChanges || [];
-  const transfer = r?.admissionType ? /편입/.test(r.admissionType) : false;
+  // 입학 구분을 모르면(학적 요약 없음) 편입 여부를 단정하지 않고 둘 다 안내
+  const transfer: boolean | null = r?.admissionType ? /편입/.test(r.admissionType) : null;
   const leaveMax = transfer ? LEAVE.generalMaxTransfer : LEAVE.generalMax;
   const used = countGeneralLeaveSemesters(changes);
   return (
@@ -221,7 +234,12 @@ export const RecordScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSche
         ) : (
           <>
             <Row label="쓴 학기" value={`${used}학기`} />
-            <Row label="남은 학기" value={`${Math.max(0, leaveMax - used)}학기 (통산 ${leaveMax}${transfer ? ', 편입' : ''})`} tone={used >= leaveMax ? 'danger' : undefined} />
+            <Row
+              label="남은 학기"
+              value={`${Math.max(0, leaveMax - used)}학기 (통산 ${leaveMax}${transfer ? ', 편입' : ''})`}
+              tone={used >= leaveMax ? 'danger' : undefined}
+            />
+            {transfer === null && <Note>편입생은 통산 {LEAVE.generalMaxTransfer}학기예요 (입학 구분을 아직 몰라 신입 기준으로 셈).</Note>}
             <Note>군·창업·임신출산육아 휴학은 세지 않아요.</Note>
           </>
         )}
@@ -235,7 +253,7 @@ export const RecordScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSche
       />
       {(data.leaveRequests || []).length > 0 && (
         <Card title="이번 학기 신청 처리 상태">
-          {data.leaveRequests.map((q, i) => (
+          {(data.leaveRequests || []).map((q, i) => (
             <div key={i} className="space-y-0.5">
               <Row
                 label={`${q.kind === 'leave' ? '휴학' : '복학'} ${q.type ? `(${q.type})` : ''} · ${q.requestDate}`}
@@ -279,7 +297,9 @@ export const TuitionScreen: React.FC<ScreenProps> = ({ data }) => {
           {p.deptFee + p.studentUnionFee + p.orientationFee + p.alumniFee > 0 && (
             <Row label="회비" value={won(p.deptFee + p.studentUnionFee + p.orientationFee + p.alumniFee)} />
           )}
-          {p.innerScholarship + p.outerScholarship > 0 && <Row label="장학 감면" value={`-${won(p.innerScholarship + p.outerScholarship)}`} tone="ok" />}
+          {(p.innerScholarship + p.outerScholarship || p.scholarship) > 0 && (
+            <Row label="장학 감면" value={`-${won(p.innerScholarship + p.outerScholarship || p.scholarship)}`} tone="ok" />
+          )}
           <Row label="납부액" value={won(p.paid)} />
           {p.paidDate && <Row label="납부일" value={p.paidDate} />}
         </Card>
