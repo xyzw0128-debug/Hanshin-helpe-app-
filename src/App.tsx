@@ -1036,9 +1036,10 @@ export const App: React.FC = () => {
   // ---------- 당겨서 새로고침 (홈·할 일·소식·수업 > 과목) ----------
   // 시간표·학사는 새로고침마다 종합정보 SSO 로그인을 하므로 실수로 당겨 로그인되지 않게 새로고침 버튼으로만
   const isCoursesView = activeTab === 'classes' && classesSub === 'courses';
+  const isSchoolNewsView = activeTab === 'news' && (newsSub === 'school' || newsSub === 'schedule');
   const pullDistance = usePullToRefresh(contentRef, {
     enabled: loggedIn && (activeTab === 'home' || isLmsTab || isCoursesView) && !isSyncing,
-    onRefresh: () => performSync(),
+    onRefresh: () => performSync(undefined, undefined, { schoolView: isSchoolNewsView }),
   });
 
   // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (할 일·수업·과목 상세) ----------
@@ -1245,7 +1246,7 @@ export const App: React.FC = () => {
             readNoticeIds={readNoticeIdSet}
             onOpenSearch={() => setSearchOpen(true)}
             isSyncing={isSyncing}
-            onSync={() => performSync()}
+            onSync={() => performSync(undefined, undefined, { schoolView: isSchoolNewsView })}
             onOpenSettings={openSettings}
           />
         )}
