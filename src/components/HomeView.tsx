@@ -159,7 +159,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [state.notices, readNoticeIds]
   );
   const urgentNotice = state.notices.find(n => n.isUrgent);
-  const quickHubOn = cards.some(c => c.id === 'quickHub' && c.enabled);
 
   const renderCard = (id: HomeCardSetting['id']) => {
     switch (id) {
@@ -169,8 +168,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <div key={id} className={cardClass}>
             <CardTitle title="오늘 수업" action={{ label: '시간표', onClick: () => onNavigate({ tab: 'classes' }) }} />
-            {/* 퀵허브 카드를 꺼 두어도 전자출결은 바로 열 수 있게 (오늘 수업이 있는 날만) */}
-            {!quickHubOn && todayClasses.length > 0 && (
+            {/* 오늘 수업이 있는 날은 전자출결 버튼 (설계 3.1, 퀵허브 카드가 아래에 있거나 꺼져 있어도 바로) */}
+            {todayClasses.length > 0 && (
               <button
                 onClick={() => launchCampusApp('attendance').catch(e => console.warn('Campus app launch failed', e))}
                 className="w-full mb-2 py-2 flex items-center justify-center gap-1.5 text-xs font-black text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 rounded-xl active:scale-[0.98]"

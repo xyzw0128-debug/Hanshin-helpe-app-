@@ -4,7 +4,7 @@ import { HeaderTabs } from './components/TabHeader';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
 import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES, upcomingForHome } from './utils/schedule';
-import { isOpenAlertName } from './utils/applicationPeriods';
+import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
@@ -489,10 +489,11 @@ export const App: React.FC = () => {
         setState(next);
         saveAppState(next);
       }
-      // 실패해도 syncHomepage는 오류를 삼키므로 받은 게 없을 때 알림
-      const has = Object.values(data.notices || {}).some(l => l.length > 0);
-      if (force && !changed) showToast(has ? '새 소식이 없어요.' : '학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
-      else if (!has) showToast('학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+      // syncHomepage는 오류를 삼키고, 요청이 하나라도 성공하면 changed=true.
+      // 새로고침인데 changed=false면 모두 실패, 처음 열 때는 받은 것도 저장된 것도 없을 때 실패로 봄
+      const has =
+        Object.values(data.notices || {}).some(l => l.length > 0) || Object.values(data.schedules || {}).some(l => l.length > 0);
+      if (!changed && (force || !has)) showToast('학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
     } catch (e) {
       console.warn('Guest homepage sync failed', e);
     } finally {
@@ -547,7 +548,11 @@ export const App: React.FC = () => {
     if (notified && cfg && cfg.pushNotificationsEnabled !== false) {
       // 홈페이지 학사일정과 겹치는 기간은 화면에 그쪽 항목으로 보이므로 그 id로 설정을 보고 화면을 엶
       const events = Object.values(stateRef.current.homepage?.schedules || {}).flat();
-      const toAlert = opened.filter(p => isScheduleAlertOn({ id: periodItemId(p, events), title: p.name }, cfg, isOpenAlertName(p.name)));
+      // 카테고리도 화면에 보이는 항목(겹치면 홈페이지 제목)으로 판정해 일정 상세 토글과 같게
+      const toAlert = opened.filter(p => {
+        const hp = matchingHomepageEvent(p, events);
+        return isScheduleAlertOn({ id: periodItemId(p, events), title: hp ? hp.title : p.name }, cfg, isOpenAlertName(p.name));
+      });
       if (toAlert.length === 1) {
         const p = toAlert[0];
         NotificationService.sendLocalNotification('🗓️ 신청 기간이 열렸어요', `${p.name} (${p.endDate.slice(5).replace('-', '.')}까지)`, `hs_period_open_${p.id}`, {
@@ -826,16 +831,20 @@ export const App: React.FC = () => {
   // 홈에서 뺀 졸업 학점 카드(결정 4): 켜 두었던 사용자에게 한 번 안내하고 저장값에서 지움 (지운 뒤엔 다시 안 뜸)
   useEffect(() => {
     if (!hasAccount || !hadGraduationCard(config?.homeCards as Array<{ id: string; enabled?: boolean }>)) return;
-    updateConfig({ homeCards: normalizeHomeCards(config.homeCards) });
+    updateConfig({ homeCards: normalizeHomeCards(config?.homeCards) });
     showToast('졸업 학점 카드는 홈에서 빠졌어요. 학사 탭 > 졸업 진단에서 볼 수 있어요.');
   }, [hasAccount, config?.homeCards]);
   // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
   const schoolDeadlines = useMemo(() => {
-    if (!config) return [];
+    if (!config || config.pushNotificationsEnabled === false) return [];
     const on = new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs).map(r => r.id));
     return scheduleItems.filter(i => on.has(i.id));
-  }, [state.homepage, state.academicData?.applicationPeriods, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs]);
-  const homeUpcomingSchedule = useMemo(() => upcomingForHome(scheduleItems, nowMs), [scheduleItems, nowMs]);
+  }, [state.homepage, state.academicData?.applicationPeriods, config?.pushNotificationsEnabled, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs]);
+  // 마감 임박에 이미 섞인 일정은 빼고 (결정 1: 나머지만 다가오는 학교 일정에)
+  const homeUpcomingSchedule = useMemo(() => {
+    const mixed = new Set(schoolDeadlines.map(i => i.id));
+    return upcomingForHome(scheduleItems.filter(i => !mixed.has(i.id)), nowMs);
+  }, [scheduleItems, schoolDeadlines, nowMs]);
 
   const profile: StudentProfile = {
     name: state.profile?.name || LmsAuthService.getUserName() || state.academicData?.gradeSummary?.student?.name || '',
@@ -916,7 +925,14 @@ export const App: React.FC = () => {
         }
       }
     } else if (pending.kind === 'schedule') {
-      const item = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods).find(x => x.id === pending.itemId);
+      const items = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods);
+      let item = items.find(x => x.id === pending.itemId);
+      // 홈페이지 학사일정을 받기 전에 보낸 신청 기간 알림(hs_period_)은 이제 겹치는 홈페이지 항목으로 보일 수 있음
+      if (!item && pending.itemId.startsWith('hs_period_')) {
+        const p = st.academicData?.applicationPeriods?.find(x => `hs_period_${x.id}` === pending.itemId);
+        const events = Object.values(st.homepage?.schedules || {}).flat();
+        if (p) item = items.find(x => x.id === periodItemId(p, events));
+      }
       if (item) {
         pendingOpenItemRef.current = null;
         setSelectedSchedule(item);
@@ -946,6 +962,7 @@ export const App: React.FC = () => {
     // 할 일·소식 목록의 과목·상태·안 읽음 거르기를 풀어 알림으로 온 항목이 목록에 보이게
     if (r.view.tab === 'todo' || r.view.tab === 'news') setListResetKey(k => k + 1);
     setNoticeUnreadFirst(r.view.tab === 'news' && r.view.newsSub === 'notices' && !t.itemId);
+    setTodoStatusOnce(undefined); // 검색에서 끝난 강의를 열며 켠 '모두'가 남지 않게
     // 학교 공지 묶음 알림: 전에 골라 둔 게시판이 남아 새 글이 안 보이지 않게
     if (r.view.tab === 'news' && r.view.newsSub === 'school' && !t.itemId) setSchoolBoard('all');
     setRuleFocus(null);
@@ -1101,6 +1118,12 @@ export const App: React.FC = () => {
           )}
         </div>
         <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)} />
+        {toastMessage && (
+          <div className="toast-anim absolute top-3 inset-x-4 bg-hs-800 dark:bg-hs-500 text-white px-4 py-2.5 rounded-2xl shadow-xl z-50 flex items-center gap-2 text-xs font-semibold">
+            <CheckCircle className="w-4 h-4 text-emerald-400 dark:text-emerald-300 flex-shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
       </div>
     );
   }
