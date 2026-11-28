@@ -57,7 +57,7 @@ public class MainActivity extends BridgeActivity {
                 DebugLog.log(MainActivity.this, "back", toWeb ? "to web" : "exit check");
                 if (toWeb) {
                     lastBackPressedAt = 0;
-                    getBridge().triggerWindowJSEvent(BACK_EVENT);
+                    sendWebEvent(BACK_EVENT);
                     return;
                 }
 
@@ -74,11 +74,21 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    /**
+     * 웹 화면에 이벤트를 보냄. 앱이 막 켜져 웹 화면(Capacitor)이 아직 안 떴으면 받을 곳이 없으므로 조용히 건너뜀
+     * (Bridge.triggerWindowJSEvent는 이때 콘솔에 TypeError를 남김). 열 화면(pendingOpenTarget)은 남아 있다가
+     * 웹 화면이 뜬 뒤 consumeOpenTarget으로 처리됨
+     */
+    private void sendWebEvent(String name) {
+        if (getBridge() == null) return;
+        getBridge().eval("window.Capacitor && window.Capacitor.triggerEvent && window.Capacitor.triggerEvent(\"" + name + "\", \"window\")", v -> {});
+    }
+
     /** 다음 뒤로가기(2초 안)에 앱을 나가도록 준비하고 안내를 띄움. 웹 화면이 닫을 것이 없다고 답할 때도 사용 */
     void armExit() {
         lastBackPressedAt = SystemClock.uptimeMillis();
         if (getBridge() != null) {
-            getBridge().triggerWindowJSEvent(EXIT_HINT_EVENT);
+            sendWebEvent(EXIT_HINT_EVENT);
         } else {
             Toast.makeText(this, "뒤로 버튼을 한 번 더 누르면 종료돼요", Toast.LENGTH_SHORT).show();
         }
@@ -89,7 +99,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (captureOpenTarget(intent) && getBridge() != null) {
-            getBridge().triggerWindowJSEvent(OPEN_TARGET_EVENT);
+            sendWebEvent(OPEN_TARGET_EVENT);
         }
     }
 
