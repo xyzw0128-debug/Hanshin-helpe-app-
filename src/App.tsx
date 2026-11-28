@@ -3,7 +3,8 @@ import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, Mo
 import { HeaderTabs } from './components/TabHeader';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
-import { categorizeSchedule, isScheduleAlertOn, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { isOpenAlertName } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
@@ -336,8 +337,11 @@ export const App: React.FC = () => {
   const [noticeUnreadFirst, setNoticeUnreadFirst] = useState(false);
   useEffect(() => {
     setSearchOpen(false);
-    if (activeTab !== 'news') setNoticeUnreadFirst(false); // 다시 소식에 올 때는 보통 목록으로
   }, [activeTab]);
+  // 새 공지 묶음 알림으로 켠 '안 읽음'은 과목 공지를 떠나면 풂 (다시 올 때는 보통 목록으로)
+  useEffect(() => {
+    if (activeTab !== 'news' || newsSub !== 'notices') setNoticeUnreadFirst(false);
+  }, [activeTab, newsSub]);
 
   const openSubpage = (page: Subpage) => setSubpages(prev => [...prev, page]);
   const openSettings = () => openSubpage('settings');
@@ -515,15 +519,18 @@ export const App: React.FC = () => {
    */
   const notifyOpenedPeriods = (periods: ApplicationPeriod[] | undefined, notified: string[] | undefined): string[] | undefined => {
     if (!periods) return notified;
-    const opened = findNewlyOpenedPeriods(periods, notified || []);
+    // 이름과 관계없이 새로 열린 기간을 모두 받고, 카테고리 설정은 신청·납부 같은 이름에만 적용 (그 밖은 직접 켠 것만)
+    const opened = findNewlyOpenedPeriods(periods, notified || [], Date.now(), true);
     const cfg = configRef.current;
     if (notified && cfg && cfg.pushNotificationsEnabled !== false) {
-      const toAlert = opened.filter(p => isScheduleAlertOn({ id: `hs_period_${p.id}`, title: p.name }, cfg));
+      // 홈페이지 학사일정과 겹치는 기간은 화면에 그쪽 항목으로 보이므로 그 id로 설정을 보고 화면을 엶
+      const events = Object.values(stateRef.current.homepage?.schedules || {}).flat();
+      const toAlert = opened.filter(p => isScheduleAlertOn({ id: periodItemId(p, events), title: p.name }, cfg, isOpenAlertName(p.name)));
       if (toAlert.length === 1) {
         const p = toAlert[0];
         NotificationService.sendLocalNotification('🗓️ 신청 기간이 열렸어요', `${p.name} (${p.endDate.slice(5).replace('-', '.')}까지)`, `hs_period_open_${p.id}`, {
           open: 'news:schedule',
-          itemId: `hs_period_${p.id}`,
+          itemId: periodItemId(p, events),
         });
       } else if (toAlert.length > 1) {
         NotificationService.sendLocalNotification(
@@ -747,6 +754,11 @@ export const App: React.FC = () => {
     [state.homepage, state.academicData?.applicationPeriods]
   );
   const scheduleGroups = useMemo(() => groupSchedule(scheduleItems, nowMs), [scheduleItems, nowMs]);
+  // 카테고리를 켜면 알림이 가는 일정 (일정 상세의 '이 일정 알림' 토글이 실제 예약과 같게)
+  const scheduleCandidates = useMemo(
+    () => scheduleAlertCandidateIds(state.homepage, state.academicData?.applicationPeriods, nowMs),
+    [state.homepage, state.academicData?.applicationPeriods, nowMs]
+  );
   // 학사 화면에 보여 줄 관련 신청 기간: 진행 중·예정, 오래 열려 있는 상시성 기간은 뺌
   const activeSchedule = useMemo(
     () => [...scheduleGroups.ongoing, ...scheduleGroups.upcoming].filter(i => !i.long),
@@ -899,11 +911,23 @@ export const App: React.FC = () => {
     // 할 일·소식 목록의 과목·상태·안 읽음 거르기를 풀어 알림으로 온 항목이 목록에 보이게
     if (r.view.tab === 'todo' || r.view.tab === 'news') setListResetKey(k => k + 1);
     setNoticeUnreadFirst(r.view.tab === 'news' && r.view.newsSub === 'notices' && !t.itemId);
+    // 학교 공지 묶음 알림: 전에 골라 둔 게시판이 남아 새 글이 안 보이지 않게
+    if (r.view.tab === 'news' && r.view.newsSub === 'school' && !t.itemId) setSchoolBoard('all');
     setRuleFocus(null);
     if (r.view.tab === 'home') goHome();
     else goTo(r.view);
-    pendingOpenItemRef.current = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
+    const pending = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
+    pendingOpenItemRef.current = pending;
     tryOpenPendingItem();
+    // 동기화가 돌지 않으면(방금 동기화했거나 학사 일정이라 LMS 동기화와 무관) 아래 isSyncing 효과가 정리하지 못하므로
+    // 잠시 뒤에도 못 찾았고 동기화 중이 아니면 포기 (나중에 다른 화면에서 뜬금없이 열리지 않게)
+    if (pending) {
+      setTimeout(() => {
+        if (pendingOpenItemRef.current !== pending || isSyncingRef.current) return;
+        pendingOpenItemRef.current = null;
+        showToast('항목을 찾을 수 없어요. 삭제됐거나 기간이 끝났을 수 있어요.');
+      }, 20000);
+    }
   };
   useEffect(() => {
     if (!loggedIn) return;
@@ -919,6 +943,8 @@ export const App: React.FC = () => {
   }, [loggedIn]);
   useEffect(tryOpenPendingItem, [state.assignments, state.notices, state.homepage, state.academicData]);
   const wasSyncingRef = useRef(false);
+  const isSyncingRef = useRef(false);
+  isSyncingRef.current = isSyncing;
   useEffect(() => {
     if (wasSyncingRef.current && !isSyncing) {
       tryOpenPendingItem();
@@ -1420,7 +1446,7 @@ export const App: React.FC = () => {
             </div>
             <Toggle
               label="이 일정 알림"
-              checked={isScheduleAlertOn(selectedSchedule, config)}
+              checked={isScheduleAlertOn(selectedSchedule, config, scheduleCandidates.has(selectedSchedule.id))}
               disabled={config.pushNotificationsEnabled === false}
               onChange={v => updateConfig({ scheduleAlertOverrides: { ...(config.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } })}
             />

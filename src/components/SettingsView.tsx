@@ -214,14 +214,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         />
         <ToggleRow
           title="마감 하루 전 알림"
-          description="미제출 과제·퀴즈, 미수강 온라인 강의 마감 24시간 전"
+          description="미제출 과제·퀴즈, 미수강 온라인 강의 마감 24시간 전 (켠 학교 일정의 마감 전날 알림도)"
           checked={config.ddayReminderEnabled !== false}
           onChange={v => onUpdate({ ddayReminderEnabled: v })}
           disabled={!pushOn}
         />
         <ToggleRow
           title="마감 3시간 전 알림"
-          description="화면이 꺼져 있어도 울려요"
+          description="화면이 꺼져 있어도 울려요 (켠 학교 일정은 마감 당일 알림)"
           checked={config.threeHourReminderEnabled !== false}
           onChange={v => onUpdate({ threeHourReminderEnabled: v })}
           disabled={!pushOn}

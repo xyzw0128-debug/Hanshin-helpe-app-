@@ -248,7 +248,8 @@ export async function syncHomepage(
  * 마감 알림을 거는 학사일정: 학생이 무언가 해야 하는 신청·등록·납부·휴복학·정정 일정.
  * '기간'만으로 고르면 기말고사기간·성적입력기간(교수 일정)까지 들어가서 뺐다.
  */
-const DEADLINE_TITLE_RE = /신청|등록|납부|휴학|복학|정정/;
+// 종합정보 신청 기간 쪽(DEADLINE_NAME_RE)과 맞춤: 겹치는 일정은 홈페이지 쪽만 알리므로 여기서 빠지면 양쪽 다 빠짐
+const DEADLINE_TITLE_RE = /신청|등록|납부|휴학|복학|정정|이의|평가/;
 
 /** 학사일정 마감 시각: 시간 정보가 없어서 종료일 18:00으로 둔다 (알림: 전날 18:00, 당일 15:00) */
 export function scheduleDeadlineMs(e: AcademicEvent): number {

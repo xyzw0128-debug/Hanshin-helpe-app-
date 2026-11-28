@@ -3493,6 +3493,19 @@ console.log('\nTest 53: School schedule alerts by category...');
   const forced = sch.buildScheduleAlertReminders(homepage, periods, { scheduleAlertOverrides: { hp_schedule_e2: true } }, now)[0];
   assert.strictEqual(forced.deadlineMs, new Date(now + 9 * day).setHours(18, 0, 0, 0), '종료일 18시');
   assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_gone: true } }), [], '없는 일정은 무시');
+  // 상세 화면 토글: 후보가 아닌 일정(시험)은 카테고리를 켜도 꺼짐으로 보여야 실제 예약과 같음
+  const cand = sch.scheduleAlertCandidateIds(homepage, periods, now);
+  assert.ok(cand.has('hp_schedule_e1') && cand.has('hs_period_p1') && !cand.has('hp_schedule_e2'));
+  assert.strictEqual(sch.isScheduleAlertOn({ id: 'hp_schedule_e2', title: '중간고사' }, { scheduleAlertCategories: ['class'] }, cand.has('hp_schedule_e2')), false);
+  // 홈페이지 강의평가와 겹치는 종합정보 강의평가: 홈페이지 쪽이 후보로 알림 (양쪽 다 빠지지 않음)
+  const hp2 = { lastSeenArtclNo: {}, notices: {}, schedules: { 2026: [{ id: 'e3', title: '강의평가', startDate: iso(-1), endDate: iso(4), rawDate: '' }] } };
+  const p2 = [{ ...periods[0], id: 'p2', name: '강의평가(학부)' }];
+  assert.deepStrictEqual(sch.buildScheduleAlertReminders(hp2, p2, { scheduleAlertCategories: ['class'] }, now).map(r => r.id), ['hp_schedule_e3']);
+  assert.strictEqual(sch.periodItemId(p2[0], hp2.schedules[2026]), 'hp_schedule_e3', '열림 알림 id도 화면 항목 id');
+  const ap = await import('../src/utils/applicationPeriods.ts');
+  assert.ok(ap.isOpenAlertName('등록금 분납 신청') && ap.isOpenAlertName('1학기 등록금 납부'));
+  const late = new Date(now + 4 * day).setHours(19, 0, 0, 0);
+  assert.deepStrictEqual(ap.findNewlyOpenedPeriods(periods, [], late), [], '마감(18시) 뒤에는 열림 알림 안 함');
   console.log('  -> Test 53 School schedule alerts PASSED');
 }
 

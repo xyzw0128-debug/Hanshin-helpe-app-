@@ -1,7 +1,7 @@
 import type { AcademicEvent, ApplicationPeriod, HomepageData } from '../types';
 import type { ReminderItem } from '../services/backgroundSync';
 import { scheduleDeadlineMs, upcomingScheduleDeadlines } from '../services/homepageScraper';
-import { buildPeriodReminderItems, duplicatesHomepageEvent, periodDays, periodDeadlineMs, MAX_ALERT_PERIOD_DAYS } from './applicationPeriods';
+import { buildPeriodReminderItems, duplicatesHomepageEvent, filterStudentPeriods, isOpenAlertName, isShortPeriod, matchingHomepageEvent, periodDays, periodDeadlineMs, MAX_ALERT_PERIOD_DAYS } from './applicationPeriods';
 
 /**
  * 학교 일정(홈페이지 학사일정 + 종합정보 신청 기간)을 한 목록으로 다루고, 알림을 켤지 판단한다.
@@ -119,11 +119,35 @@ export interface ScheduleAlertPrefs {
   scheduleAlertOverrides?: Record<string, boolean>;
 }
 
-/** 이 일정의 알림(열림·마감)을 보낼지 */
-export function isScheduleAlertOn(item: { id: string; title: string }, prefs: ScheduleAlertPrefs): boolean {
+/**
+ * 이 일정의 알림(열림·마감)을 보낼지. 카테고리 설정은 알림 후보(candidate: 신청·납부 같은 일정)에만 적용되고,
+ * 후보가 아닌 일정(방학·시험 기간 등)은 일정 상세에서 직접 켠 것만 알림 → 상세 화면 토글과 실제 예약이 어긋나지 않게
+ */
+export function isScheduleAlertOn(item: { id: string; title: string }, prefs: ScheduleAlertPrefs, candidate = true): boolean {
   const o = prefs.scheduleAlertOverrides?.[item.id];
   if (o !== undefined) return o;
-  return (prefs.scheduleAlertCategories || []).includes(categorizeSchedule(item.title));
+  return candidate && (prefs.scheduleAlertCategories || []).includes(categorizeSchedule(item.title));
+}
+
+/** 신청 기간 열림 알림에 쓸 화면 항목 id (홈페이지 학사일정과 겹치면 그쪽 id) */
+export function periodItemId(p: ApplicationPeriod, homepageEvents: AcademicEvent[]): string {
+  const hp = matchingHomepageEvent(p, homepageEvents);
+  return hp ? `hp_schedule_${hp.id}` : `hs_period_${p.id}`;
+}
+
+/** 카테고리를 켜면 알림이 가는 일정 id: 마감 알림 후보 + 열림 알림 후보 */
+export function scheduleAlertCandidateIds(
+  homepage: HomepageData | undefined,
+  periods: ApplicationPeriod[] | undefined,
+  nowMs: number = Date.now()
+): Set<string> {
+  const all = { scheduleAlertCategories: SCHEDULE_CATEGORIES.map(c => c.id) as string[] };
+  const ids = new Set(buildScheduleAlertReminders(homepage, periods, all, nowMs).map(r => r.id));
+  const events: AcademicEvent[] = Object.values(homepage?.schedules || {}).flat();
+  for (const p of filterStudentPeriods(periods || [])) {
+    if (isOpenAlertName(p.name) && isShortPeriod(p)) ids.add(periodItemId(p, events));
+  }
+  return ids;
 }
 
 /**

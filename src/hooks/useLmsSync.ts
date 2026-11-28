@@ -446,7 +446,7 @@ export function useLmsSync(
           `📝 LMS 새 과제·퀴즈 ${pushAssignments.length}건 등록!`,
           `${pushAssignments[0].title} 외 ${pushAssignments.length - 1}건`,
           `bundle_${pushAssignments.map(a => a.id).join('|')}`,
-          { open: 'todo:all' }
+          { open: 'todo:assignments' } // 과제·퀴즈만 (백그라운드 워커와 같게)
         );
       }
       if (pushNotices.length === 1) {
@@ -473,8 +473,13 @@ export function useLmsSync(
       // 동기화 도중 사용자가 읽음 처리한 내용이 덮어써지지 않도록 최신 상태 기준으로 병합하고, 사라진 공지는 정리
       const noticeIdSet = new Set(allNotices.map(n => n.id));
       const latestReadIds = stateRef.current.readNoticeIds ?? activeState.readNoticeIds ?? [];
+      // 학사·홈페이지 동기화가 이 동기화 도중 끝났으면 그 결과를 시작 때 값으로 덮지 않게 최신 값을 씀
+      const latest = stateRef.current;
       const updatedState: AppStateData = {
         ...activeState,
+        academicData: latest.academicData ?? activeState.academicData,
+        notifiedPeriodIds: latest.notifiedPeriodIds ?? activeState.notifiedPeriodIds,
+        homepage: latest.homepage ?? activeState.homepage,
         readNoticeIds: latestReadIds.filter(id => noticeIdSet.has(id)),
         materials: allMaterials,
         profile: {
