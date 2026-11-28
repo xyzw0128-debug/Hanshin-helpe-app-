@@ -28,6 +28,20 @@ export const todayIso = (ms: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/**
+ * 홈 '다가오는 학교 일정': 7일 안에 시작하거나(예정) 7일 안에 끝나는(진행 중) 일정, 가까운 날짜 순.
+ * 오래 열려 있는 상시성 기간과 마감이 지난 것은 뺌
+ */
+export function upcomingForHome(items: ScheduleItem[], nowMs: number, days = 7, limit = 2): ScheduleItem[] {
+  const today = todayIso(nowMs);
+  const until = todayIso(nowMs + days * 24 * 60 * 60 * 1000);
+  const keyDate = (i: ScheduleItem) => (i.startDate > today ? i.startDate : i.endDate);
+  return items
+    .filter(i => !i.long && i.deadlineMs > nowMs && keyDate(i) <= until)
+    .sort((a, b) => keyDate(a).localeCompare(keyDate(b)) || a.deadlineMs - b.deadlineMs)
+    .slice(0, limit);
+}
+
 /** 학사일정과 신청 기간을 한 목록으로. 홈페이지 일정과 겹치는 신청 기간은 뺌 */
 export function buildScheduleItems(homepage: HomepageData | undefined, periods: ApplicationPeriod[] | undefined): ScheduleItem[] {
   const events: AcademicEvent[] = [];

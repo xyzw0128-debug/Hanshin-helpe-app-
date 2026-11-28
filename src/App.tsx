@@ -3,7 +3,7 @@ import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, Mo
 import { HeaderTabs } from './components/TabHeader';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
-import { categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES, upcomingForHome } from './utils/schedule';
 import { isOpenAlertName } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
@@ -26,7 +26,7 @@ import { useNow } from './hooks/useNow';
 import { initDebugLog, debugLog } from './services/debugLog';
 import { applyReleasePolicy } from './services/buildPolicy';
 import { canRelogin, isSyncPaused, onSyncPausedChange, resumeSync } from './services/sessionGuard';
-import { normalizeHomeCards } from './utils/homeCards';
+import { hadGraduationCard, normalizeHomeCards } from './utils/homeCards';
 import {
   MainTab,
   nextNavHistory,
@@ -762,7 +762,7 @@ export const App: React.FC = () => {
     if (target.tab === 'todo') goTo({ tab: 'todo', todoSub: target.sub });
     else if (target.tab === 'academics') goTo({ tab: 'academics', ...(target.sub ? { academic: target.sub } : {}) });
     else if (target.tab === 'classes') goTo({ tab: 'classes', classesSub: 'timetable', courseId: null });
-    else goTo({ tab: 'news', newsSub: 'notices' });
+    else goTo({ tab: 'news', newsSub: target.sub || 'notices' });
   };
 
   const changeLmsSub = (sub: ViewState['todoSub'] | ViewState['newsSub']) => {
@@ -823,6 +823,19 @@ export const App: React.FC = () => {
   };
 
   const homeCards: HomeCardSetting[] = useMemo(() => normalizeHomeCards(config?.homeCards), [config?.homeCards]);
+  // 홈에서 뺀 졸업 학점 카드(결정 4): 켜 두었던 사용자에게 한 번 안내하고 저장값에서 지움 (지운 뒤엔 다시 안 뜸)
+  useEffect(() => {
+    if (!hasAccount || !hadGraduationCard(config?.homeCards as Array<{ id: string; enabled?: boolean }>)) return;
+    updateConfig({ homeCards: normalizeHomeCards(config.homeCards) });
+    showToast('졸업 학점 카드는 홈에서 빠졌어요. 학사 탭 > 졸업 진단에서 볼 수 있어요.');
+  }, [hasAccount, config?.homeCards]);
+  // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
+  const schoolDeadlines = useMemo(() => {
+    if (!config) return [];
+    const on = new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs).map(r => r.id));
+    return scheduleItems.filter(i => on.has(i.id));
+  }, [state.homepage, state.academicData?.applicationPeriods, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs]);
+  const homeUpcomingSchedule = useMemo(() => upcomingForHome(scheduleItems, nowMs), [scheduleItems, nowMs]);
 
   const profile: StudentProfile = {
     name: state.profile?.name || LmsAuthService.getUserName() || state.academicData?.gradeSummary?.student?.name || '',
@@ -1316,6 +1329,9 @@ export const App: React.FC = () => {
             onOpenNotice={openNotice}
             onNavigate={navigate}
             onEditHome={() => openSubpage('homeEdit')}
+            schoolDeadlines={schoolDeadlines}
+            upcomingSchedule={homeUpcomingSchedule}
+            onOpenSchedule={setSelectedSchedule}
           />
         )}
 

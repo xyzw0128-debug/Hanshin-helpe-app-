@@ -8,7 +8,7 @@ import {
   FileText,
   PlayCircle,
   HelpCircle,
-  Award,
+  CalendarDays,
   SlidersHorizontal,
   Settings,
   Search,
@@ -22,10 +22,13 @@ import { isActiveAssignment, isActiveLecture, isQuizItem } from '../utils/lmsIte
 import { useNow } from '../hooks/useNow';
 import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
 import type { AcademicSub, TodoSub } from '../utils/navHistory';
+import type { ScheduleItem } from '../utils/schedule';
+import { formatRange } from './NewsViews';
+import { launchCampusApp } from '../utils/campusLauncher';
 
 export type HomeNavigateTarget =
   | { tab: 'todo'; sub: TodoSub }
-  | { tab: 'news' }
+  | { tab: 'news'; sub?: 'notices' | 'school' | 'schedule' }
   | { tab: 'classes' }
   | { tab: 'academics'; sub?: AcademicSub };
 
@@ -37,6 +40,11 @@ interface HomeViewProps {
   onOpenNotice: (n: NoticeItem) => void;
   onNavigate: (target: HomeNavigateTarget) => void;
   onEditHome: () => void;
+  /** 알림을 켠 학교 일정 중 마감 전인 것 → 마감 임박에 '학교' 꼬리표로 섞음 (결정 1) */
+  schoolDeadlines?: ScheduleItem[];
+  /** 다가오는 학교 일정 (7일 안, 2개) */
+  upcomingSchedule?: ScheduleItem[];
+  onOpenSchedule?: (i: ScheduleItem) => void;
 }
 
 const cardClass =
@@ -97,6 +105,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenNotice,
   onNavigate,
   onEditHome,
+  schoolDeadlines = [],
+  upcomingSchedule = [],
+  onOpenSchedule,
 }) => {
   // 매 분 다시 그려 "n분 후"·마감 배지가 화면을 다시 열지 않아도 바뀌게 함
   const now = useNow();
@@ -115,7 +126,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const list: Array<
       | { kind: 'assignment'; key: string; deadlineMs: number; item: AssignmentItem }
       | { kind: 'lecture'; key: string; deadlineMs: number; courseNm: string; title: string }
+      | { kind: 'school'; key: string; deadlineMs: number; item: ScheduleItem }
     > = [];
+    for (const i of schoolDeadlines) {
+      if (i.deadlineMs > t) list.push({ kind: 'school', key: i.id, deadlineMs: i.deadlineMs, item: i });
+    }
     for (const a of state.assignments) {
       if (isActiveAssignment(a, t) && a.deadlineDate) {
         list.push({ kind: 'assignment', key: a.id, deadlineMs: new Date(a.deadlineDate).getTime(), item: a });
@@ -128,18 +143,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }
     return list.sort((a, b) => a.deadlineMs - b.deadlineMs).slice(0, 5);
-  }, [state.assignments, state.lectures, nowMs]);
+  }, [state.assignments, state.lectures, schoolDeadlines, nowMs]);
 
   const pendingAssignments = state.assignments.filter(a => isActiveAssignment(a, nowMs)).length;
   const pendingLectures = state.lectures.filter(l => isActiveLecture(l, nowMs)).length;
   const unreadNotices = state.notices.filter(n => !readNoticeIds.has(n.id)).length;
 
+  // 안 읽은 과목 공지: 긴급 먼저, 그다음 최신순 3개
   const recentNotices = useMemo(
-    () => [...state.notices].sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr)).slice(0, 3),
-    [state.notices]
+    () =>
+      state.notices
+        .filter(n => !readNoticeIds.has(n.id))
+        .sort((a, b) => Number(!!b.isUrgent) - Number(!!a.isUrgent) || parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr))
+        .slice(0, 3),
+    [state.notices, readNoticeIds]
   );
   const urgentNotice = state.notices.find(n => n.isUrgent);
-  const graduation = state.academicData?.graduation;
+  const quickHubOn = cards.some(c => c.id === 'quickHub' && c.enabled);
 
   const renderCard = (id: HomeCardSetting['id']) => {
     switch (id) {
@@ -149,6 +169,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <div key={id} className={cardClass}>
             <CardTitle title="오늘 수업" action={{ label: '시간표', onClick: () => onNavigate({ tab: 'classes' }) }} />
+            {/* 퀵허브 카드를 꺼 두어도 전자출결은 바로 열 수 있게 (오늘 수업이 있는 날만) */}
+            {!quickHubOn && todayClasses.length > 0 && (
+              <button
+                onClick={() => launchCampusApp('attendance').catch(e => console.warn('Campus app launch failed', e))}
+                className="w-full mb-2 py-2 flex items-center justify-center gap-1.5 text-xs font-black text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 rounded-xl active:scale-[0.98]"
+              >
+                <MapPin className="w-3.5 h-3.5" /> 대면 전자출결
+              </button>
+            )}
             {!state.academicData ? (
               <button
                 onClick={() => onNavigate({ tab: 'classes' })}
@@ -248,22 +277,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   const badge = formatDeadlineBadge(d.deadlineMs, now);
                   const isLecture = d.kind === 'lecture';
                   const quiz = d.kind === 'assignment' && isQuizItem(d.item);
-                  const Icon = isLecture ? PlayCircle : quiz ? HelpCircle : FileText;
+                  const Icon = d.kind === 'school' ? CalendarDays : isLecture ? PlayCircle : quiz ? HelpCircle : FileText;
                   return (
                     <button
                       key={d.key}
                       onClick={() =>
-                        d.kind === 'assignment' ? onOpenAssignment(d.item) : onNavigate({ tab: 'todo', sub: 'lectures' })
+                        d.kind === 'assignment'
+                          ? onOpenAssignment(d.item)
+                          : d.kind === 'school'
+                          ? onOpenSchedule?.(d.item)
+                          : onNavigate({ tab: 'todo', sub: 'lectures' })
                       }
                       className="w-full flex items-center gap-2.5 py-2 text-left"
                     >
                       <Icon className="w-4 h-4 flex-shrink-0 text-zinc-400" />
                       <div className="flex-1 min-w-0">
                         <div className="text-[11px] font-semibold text-hs-700 dark:text-hs-300 truncate">
-                          {d.kind === 'assignment' ? d.item.courseNm : d.courseNm}
+                          {d.kind === 'school' ? (
+                            <span className="px-1 py-px rounded bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-black">학교</span>
+                          ) : d.kind === 'assignment' ? (
+                            d.item.courseNm
+                          ) : (
+                            d.courseNm
+                          )}
                         </div>
                         <div className="text-xs font-bold text-zinc-900 dark:text-white truncate">
-                          {d.kind === 'assignment' ? d.item.title : d.title}
+                          {d.kind === 'assignment' || d.kind === 'school' ? d.item.title : d.title}
                         </div>
                       </div>
                       <span
@@ -286,9 +325,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       case 'recentNotices':
         return (
           <div key={id} className={cardClass}>
-            <CardTitle title="최근 공지" action={{ label: '전체', onClick: () => onNavigate({ tab: 'news' }) }} />
+            <CardTitle title="안 읽은 과목 공지" action={{ label: '전체', onClick: () => onNavigate({ tab: 'news' }) }} />
             {recentNotices.length === 0 ? (
-              <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">공지사항이 없습니다</div>
+              <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">안 읽은 공지가 없어요</div>
             ) : (
               <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {recentNotices.map(n => {
@@ -312,34 +351,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         );
 
-      case 'graduation':
+      case 'upcomingSchedule':
         return (
-          <button
-            key={id}
-            onClick={() => onNavigate({ tab: 'academics', sub: 'graduation' })}
-            className={`${cardClass} w-full text-left space-y-2`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-hs-700 dark:text-hs-400" /> 졸업 학점
-              </span>
-              {graduation && (
-                <span className="text-xs font-bold text-hs-700 dark:text-hs-300">
-                  {graduation.totalAcquiredCredits}/{graduation.totalRequiredCredits}학점 · {graduation.completionPercent}%
-                </span>
-              )}
-            </div>
-            {graduation ? (
-              <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-hs-600 to-emerald-500 h-full rounded-full"
-                  style={{ width: `${Math.min(100, graduation.completionPercent)}%` }}
-                />
-              </div>
+          <div key={id} className={cardClass}>
+            <CardTitle title="다가오는 학교 일정" action={{ label: '전체', onClick: () => onNavigate({ tab: 'news', sub: 'schedule' }) }} />
+            {upcomingSchedule.length === 0 ? (
+              <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">7일 안의 학교 일정이 없어요</div>
             ) : (
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">학사 탭에서 졸업 학점을 불러오면 표시됩니다</p>
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {upcomingSchedule.map(i => (
+                  <button key={i.id} onClick={() => onOpenSchedule?.(i)} className="w-full py-2 text-left flex items-center gap-2.5">
+                    <CalendarDays className="w-4 h-4 flex-shrink-0 text-zinc-400" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">{formatRange(i)}</div>
+                      <div className="text-xs font-bold text-zinc-900 dark:text-white truncate">{i.title}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
             )}
-          </button>
+          </div>
         );
 
       case 'urgentNotice':

@@ -71,7 +71,7 @@ export type HomeCardId =
   | 'summaryChips'
   | 'deadlines'
   | 'recentNotices'
-  | 'graduation'
+  | 'upcomingSchedule'
   | 'urgentNotice';
 
 export interface HomeCardSetting {

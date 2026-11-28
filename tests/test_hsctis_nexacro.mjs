@@ -2215,10 +2215,10 @@ console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
     assert.ok(todo.materials.every(m => m.id.includes('_material_')));
   }
 
-  // 기본 순서: 오늘 수업 → 퀵허브 → 요약 → 마감 임박 (나머지는 꺼짐)
+  // 기본 순서 (docs/ia-redesign.md 3.1): 오늘 수업 → 요약 → 마감 임박 → 안 읽은 공지 → 학교 일정 → 퀵허브
   assert.deepStrictEqual(
     DEFAULT_HOME_CARDS.filter(c => c.enabled).map(c => c.id),
-    ['todayClasses', 'quickHub', 'summaryChips', 'deadlines']
+    ['todayClasses', 'summaryChips', 'deadlines', 'recentNotices', 'upcomingSchedule', 'quickHub']
   );
   // 저장된 순서 유지, 알 수 없는 카드 제거, 빠진 카드는 꺼진 채로 뒤에 추가
   const normalized = normalizeHomeCards([
@@ -3509,8 +3509,38 @@ console.log('\nTest 53: School schedule alerts by category...');
   console.log('  -> Test 53 School schedule alerts PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 54: 홈 카드 — 졸업 학점 카드 정리, 다가오는 학교 일정 (화면 개편 7단계)
+// -------------------------------------------------------------
+console.log('\nTest 54: Home cards...');
+{
+  const hc = await import('../src/utils/homeCards.ts');
+  const saved = [{ id: 'deadlines', enabled: true }, { id: 'graduation', enabled: true }, { id: 'todayClasses', enabled: false }];
+  assert.strictEqual(hc.hadGraduationCard(saved), true);
+  assert.strictEqual(hc.hadGraduationCard([{ id: 'graduation', enabled: false }]), false, '꺼 둔 사용자는 안내 안 함');
+  const norm = hc.normalizeHomeCards(saved);
+  assert.ok(!norm.some(c => c.id === 'graduation'), '졸업 카드는 지움');
+  assert.deepStrictEqual(norm.slice(0, 2).map(c => c.id), ['deadlines', 'todayClasses'], '기존 순서 유지');
+  assert.strictEqual(norm.find(c => c.id === 'upcomingSchedule').enabled, false, '기존 사용자에게 새 카드는 꺼진 채 추가');
+  assert.strictEqual(hc.normalizeHomeCards(null).find(c => c.id === 'upcomingSchedule').enabled, true, '새 사용자는 켜짐');
+
+  const sch = await import('../src/utils/schedule.ts');
+  const now = new Date(2026, 10, 28, 12).getTime();
+  const it = (id, s, e, long = false) => ({ id, title: id, startDate: s, endDate: e, source: 'homepage', deadlineMs: new Date(e + 'T18:00:00').getTime(), long });
+  const items = [
+    it('far', '2026-12-10', '2026-12-12'),
+    it('soon', '2026-12-02', '2026-12-04'),
+    it('ending', '2026-11-20', '2026-11-30'),
+    it('ongoingLong', '2026-11-01', '2026-12-20'),
+    it('always', '2026-11-25', '2026-11-29', true),
+    it('past', '2026-11-20', '2026-11-27'),
+  ];
+  assert.deepStrictEqual(sch.upcomingForHome(items, now).map(i => i.id), ['ending', 'soon']);
+  console.log('  -> Test 54 Home cards PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (53/53)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (54/54)');
 console.log('======================================================\n');
 
 
