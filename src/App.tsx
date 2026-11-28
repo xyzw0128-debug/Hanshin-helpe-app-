@@ -747,8 +747,11 @@ export const App: React.FC = () => {
     await clearLmsSession();
     resumeSync(); // 다른 곳 로그인 의심으로 멈춘 상태가 다음 로그인으로 넘어가지 않게
 
-    setState(EMPTY_STATE);
-    await saveAppState(EMPTY_STATE);
+    // 학교 공지·학사일정은 공개 정보라 남김: 로그인 전 보기에서 바로 보이고 다음 로그인 때 새 글 기준도 이어짐
+    const cleared: AppStateData = { ...EMPTY_STATE, homepage: stateRef.current.homepage };
+    stateRef.current = cleared;
+    setState(cleared);
+    await saveAppState(cleared);
 
     setSubpages([]);
     closeSheet();
