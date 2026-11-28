@@ -96,7 +96,14 @@ public class MainActivity extends BridgeActivity {
     private static boolean captureOpenTarget(Intent intent) {
         if (intent == null) return false;
         String target = intent.getStringExtra(EXTRA_OPEN);
-        if (target == null || target.isEmpty()) return false;
+        if (target == null || target.isEmpty()) {
+            // 앱 아이콘으로 새로 열면 예전에 처리하지 못한 target(로그아웃 상태에서 누른 바로가기 등)은 버림
+            if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+                pendingOpenTarget = null;
+                pendingOpenItem = null;
+            }
+            return false;
+        }
         pendingOpenTarget = target;
         pendingOpenItem = intent.getStringExtra(EXTRA_ITEM);
         // 같은 인텐트로 화면이 다시 만들어질 때(회전 등) 반복 이동하지 않도록 비움

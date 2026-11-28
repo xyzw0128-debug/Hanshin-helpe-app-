@@ -29,6 +29,8 @@ interface LmsViewProps {
   query: string | null;
   /** 과목 공지를 안 읽음만으로 열기 (묶음 알림) */
   initialUnreadOnly?: boolean;
+  /** 할 일 목록의 처음 상태 거르기 */
+  initialTodoStatus?: 'pending' | 'done' | 'all';
 }
 
 /** 제목·과목명에서 찾기: 띄어 쓴 낱말이 모두 들어 있으면 일치 (대소문자·띄어쓰기 무시) */
@@ -123,9 +125,11 @@ export const TodoList: React.FC<{
   onOpenAssignment: (a: AssignmentItem) => void;
   /** 저장된 과목이 없을 때(첫 동기화 전) 문구 */
   notSynced?: boolean;
-}> = ({ assignments, lectures, sub, query, onOpenAssignment, notSynced }) => {
+  /** 처음 상태 거르기 (검색에서 끝난 강의를 골랐을 때 'all') */
+  initialStatus?: TodoStatus;
+}> = ({ assignments, lectures, sub, query, onOpenAssignment, notSynced, initialStatus }) => {
   const nowMs = useNow().getTime();
-  const [status, setStatus] = useState<TodoStatus>('pending');
+  const [status, setStatus] = useState<TodoStatus>(initialStatus || 'pending');
   const q = (query || '').trim();
   const effective: TodoStatus = q ? 'all' : status;
 
@@ -307,6 +311,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
   onMarkAllRead,
   query,
   initialUnreadOnly,
+  initialTodoStatus,
 }) => {
   const q = (query || '').trim();
   // 과목 필터는 서브탭이 바뀔 때마다(다른 화면에서 이동해 온 경우 포함) "전체"로 초기화
@@ -379,6 +384,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
           query={q}
           onOpenAssignment={onOpenAssignment}
           notSynced={state.courses.length === 0}
+          initialStatus={initialTodoStatus}
         />
       )}
     </div>

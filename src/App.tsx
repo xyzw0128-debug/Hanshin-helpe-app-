@@ -333,6 +333,8 @@ export const App: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   // 올리면 할 일·소식 목록을 새로 그려 거르기를 처음으로 (알림으로 열 때)
   const [listResetKey, setListResetKey] = useState(0);
+  const [todoStatusOnce, setTodoStatusOnce] = useState<'all' | undefined>(undefined);
+  useEffect(() => setTodoStatusOnce(undefined), [activeTab, todoSub]);
   // 새 공지 묶음 알림으로 열면 과목 공지를 안 읽음만으로 (docs/ia-redesign.md 4.2)
   const [noticeUnreadFirst, setNoticeUnreadFirst] = useState(false);
   useEffect(() => {
@@ -474,25 +476,45 @@ export const App: React.FC = () => {
   }, [config, performSync]);
 
   // ---------- 로그인 전 학교 소식 ----------
-  const openGuestNews = async () => {
+  // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 하루 1번, 공지 2시간에 1번).
+  // 새 글 기준만 잡고 알림은 보내지 않음
+  const openGuestNews = async (force = false) => {
     setGuestNews(true);
     setGuestLoading(true);
     try {
-      // 기한이 지난 것만 다시 받음 (학사일정 하루 1번, 공지 2시간에 1번). 새 글 기준만 잡고 알림은 보내지 않음
-      const { data, changed } = await syncHomepage(stateRef.current.homepage);
+      const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force);
       if (changed) {
         const next = { ...stateRef.current, homepage: data };
         stateRef.current = next;
         setState(next);
         saveAppState(next);
       }
+      // 실패해도 syncHomepage는 오류를 삼키므로 받은 게 없을 때 알림
+      const has = Object.values(data.notices || {}).some(l => l.length > 0);
+      if (force && !changed) showToast(has ? '새 소식이 없어요.' : '학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+      else if (!has) showToast('학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
     } catch (e) {
       console.warn('Guest homepage sync failed', e);
     } finally {
       setGuestLoading(false);
     }
   };
-  useBackHandler(guestNews && !(config?.userId && config?.userPw), () => setGuestNews(false));
+  // 로그인 전 보기를 닫을 때 게시판·하위 탭도 처음으로 (로그인 뒤 소식 > 학교 공지와 같은 값을 씀)
+  const closeGuestNews = () => {
+    setGuestNews(false);
+    setGuestSub('school');
+    setSchoolBoard('all');
+    setSelectedSchedule(null);
+  };
+  useBackHandler(guestNews && !(config?.userId && config?.userPw), closeGuestNews);
+  // 로그인 전 보기 중에 바로가기·알림이 오면 로그인 화면으로 (target은 로그인 뒤 처리)
+  const hasAccount = !!(config?.userId && config?.userPw);
+  useEffect(() => {
+    if (hasAccount) return;
+    const onEvent = () => closeGuestNews();
+    window.addEventListener('hsOpenTarget', onEvent);
+    return () => window.removeEventListener('hsOpenTarget', onEvent);
+  }, [hasAccount]);
 
   // ---------- 학사 가리기 (docs/ia-redesign.md 6) ----------
   // 설정(hideGrades, 기본 켬)이 켜져 있으면 학사 탭 전체를 가리고, 눈 아이콘으로 펼친 상태는 저장하지 않아
@@ -1029,14 +1051,14 @@ export const App: React.FC = () => {
       <div className="flex flex-col h-screen max-w-md mx-auto bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden relative">
         <header className="flex-shrink-0 px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200/80 dark:border-zinc-800">
           <div className="flex items-center gap-1 min-h-[60px] py-2 -ml-2">
-            <button onClick={() => setGuestNews(false)} aria-label="로그인 화면으로" className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300">
+            <button onClick={closeGuestNews} aria-label="로그인 화면으로" className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300">
               <ChevronLeft className="w-5 h-5" />
             </button>
             <div className="flex-1 min-w-0">
               <h1 className="text-base font-black tracking-tight">학교 소식</h1>
               <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">로그인하면 과제·과목 공지·학사 정보도 볼 수 있어요</p>
             </div>
-            <button onClick={openGuestNews} disabled={guestLoading} aria-label="새로고침" className="p-2 rounded-xl text-zinc-500 disabled:opacity-60">
+            <button onClick={() => openGuestNews(true)} disabled={guestLoading} aria-label="새로고침" className="p-2 rounded-xl text-zinc-500 disabled:opacity-60">
               <RotateCw className={`w-5 h-5 ${guestLoading ? 'animate-spin' : ''}`} />
             </button>
           </div>
@@ -1051,9 +1073,18 @@ export const App: React.FC = () => {
         </header>
         <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-8">
           {guestSub === 'school' ? (
-            <SchoolNoticeList homepage={state.homepage} board={schoolBoard} onBoardChange={setSchoolBoard} />
+            <SchoolNoticeList
+              homepage={state.homepage}
+              board={schoolBoard}
+              onBoardChange={setSchoolBoard}
+              emptyHint="학교 공지를 아직 불러오지 않았어요. 위 새로고침 버튼을 눌러 주세요."
+            />
           ) : (
-            <ScheduleList items={buildScheduleItems(state.homepage, undefined)} onOpen={setSelectedSchedule} />
+            <ScheduleList
+              items={buildScheduleItems(state.homepage, undefined)}
+              onOpen={setSelectedSchedule}
+              emptyHint="학사일정을 아직 불러오지 않았어요. 위 새로고침 버튼을 눌러 주세요."
+            />
           )}
         </div>
         <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)} />
@@ -1070,19 +1101,22 @@ export const App: React.FC = () => {
           initialUserId={config.userId || ''}
           initialRememberId={config.rememberId !== false}
           notice={loginNotice}
-          onBrowseNews={openGuestNews}
+          onBrowseNews={() => openGuestNews()}
           onLogin={async (id, pw, geminiKey, options) => {
             // 1. LMS 서버에 먼저 실제 로그인을 시도하여 검증 (실패 시 에러 발생 -> OnboardingView 에러 표시)
             await LmsAuthService.login(id, pw, true);
 
             // 다른 계정으로 로그인하면 이전 계정의 화면 데이터·본 항목 기록을 비움
             const switchingUser = !!config.userId && config.userId !== id;
+            // 학교 공지·학사일정은 공개 정보라 남김 (로그인 전 보기에서 받은 것)
+            const fresh: AppStateData = { ...EMPTY_STATE, homepage: stateRef.current.homepage };
             if (switchingUser) {
               resetView();
-              setState(EMPTY_STATE);
-              stateRef.current = EMPTY_STATE;
-              await saveAppState(EMPTY_STATE);
+              setState(fresh);
+              stateRef.current = fresh;
+              await saveAppState(fresh);
             }
+            closeGuestNews();
 
             // 2. 검증 성공 시에만 config 저장 및 상태 반영
             const updated: UserConfig = applyReleasePolicy({
@@ -1102,7 +1136,7 @@ export const App: React.FC = () => {
             await configureBackgroundSync(isBackgroundSyncOn(updated), updated.syncIntervalMinutes ?? 30);
             await syncNotificationPrefs(updated);
 
-            performSync(updated, switchingUser ? EMPTY_STATE : undefined).catch(e =>
+            performSync(updated, switchingUser ? fresh : undefined).catch(e =>
               console.error('Initial sync error:', e)
             );
           }}
@@ -1306,6 +1340,7 @@ export const App: React.FC = () => {
           <LmsView
             key={`${activeTab}_${listResetKey}`}
             initialUnreadOnly={activeTab === 'news' && noticeUnreadFirst}
+            initialTodoStatus={activeTab === 'todo' ? todoStatusOnce : undefined}
             state={state}
             tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
             subTab={activeTab === 'todo' ? todoSub : newsSub}
@@ -1419,8 +1454,11 @@ export const App: React.FC = () => {
           setSearchOpen(false);
           openAssignment(a);
         }}
-        onOpenLecture={() => {
+        onOpenLecture={l => {
           setSearchOpen(false);
+          // 강의 상세 화면은 아직 없어 온라인 강의 목록으로: 과목 거르기를 풀고, 끝난 강의면 '모두'로 보여 줌
+          setTodoStatusOnce(isActiveLecture(l, Date.now()) ? undefined : 'all');
+          setListResetKey(k => k + 1);
           goTo({ tab: 'todo', todoSub: 'lectures' });
         }}
         onOpenNotice={n => {

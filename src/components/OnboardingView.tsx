@@ -222,7 +222,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           <button
             type="button"
             onClick={onBrowseNews}
-            className="w-full py-3 text-xs font-bold text-hs-700 dark:text-hs-300 bg-hs-50 dark:bg-hs-950/60 rounded-xl"
+            disabled={isBusy}
+            className="w-full py-3 disabled:opacity-50 text-xs font-bold text-hs-700 dark:text-hs-300 bg-hs-50 dark:bg-hs-950/60 rounded-xl"
           >
             로그인 없이 학교 소식 보기
           </button>

@@ -71,6 +71,9 @@ export const ClassesHeader: React.FC<{
               <p className="text-[11px] leading-4 font-semibold text-zinc-500 dark:text-zinc-400 truncate">{course.prof_nm}</p>
             )}
           </div>
+          <HeaderIconButton label="통합 검색" onClick={props.onOpenSearch}>
+            <Search className="w-5 h-5" />
+          </HeaderIconButton>
           <HeaderIconButton label="설정" onClick={props.onOpenSettings}>
             <Settings className="w-5 h-5" />
           </HeaderIconButton>

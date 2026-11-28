@@ -77,8 +77,12 @@ public class NativeAppLauncherPlugin extends Plugin {
             }
             if (launchIntent != null) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                context.startActivity(launchIntent);
-                return new String[] { "launched", pkg };
+                try {
+                    context.startActivity(launchIntent);
+                    return new String[] { "launched", pkg };
+                } catch (Exception e) {
+                    // 설치됐지만 꺼져 있거나 실행 화면이 없는 앱: 다음 후보, 없으면 스토어로
+                }
             }
         }
 

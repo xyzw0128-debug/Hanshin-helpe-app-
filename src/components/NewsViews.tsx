@@ -36,7 +36,9 @@ export const SchoolNoticeList: React.FC<{
   /** 새 글 알림을 켠 게시판 (기본 없음). 없으면(로그인 전 보기) 종 버튼을 숨김 */
   alertBoards?: string[];
   onToggleAlert?: (boardId: string, on: boolean) => void;
-}> = ({ homepage, board, onBoardChange, query, alertBoards, onToggleAlert }) => {
+  /** 비었을 때 문구 (로그인 전 보기는 새로고침 방법이 다름) */
+  emptyHint?: string;
+}> = ({ homepage, board, onBoardChange, query, alertBoards, onToggleAlert, emptyHint }) => {
   const q = (query || '').trim();
   const list = useMemo(() => mergeSchoolNotices(homepage, board), [homepage, board]);
   const shown = q ? list.filter(n => matchesQuery({ title: n.title, courseNm: boardName(n.boardId) }, q)) : list;
@@ -76,7 +78,7 @@ export const SchoolNoticeList: React.FC<{
         </button>
       )}
       {shown.length === 0 ? (
-        <EmptyBox text={q ? '검색 결과가 없어요.' : loaded ? '공지가 없어요.' : '학교 공지를 아직 불러오지 않았어요. 위에서 당겨 새로고침해 주세요.'} />
+        <EmptyBox text={q ? '검색 결과가 없어요.' : loaded ? '공지가 없어요.' : emptyHint || '학교 공지를 아직 불러오지 않았어요. 위에서 당겨 새로고침해 주세요.'} />
       ) : (
         <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
           {shown.map(n => (
@@ -159,7 +161,8 @@ export const ScheduleList: React.FC<{
   items: ScheduleItem[];
   query?: string;
   onOpen: (i: ScheduleItem) => void;
-}> = ({ items, query, onOpen }) => {
+  emptyHint?: string;
+}> = ({ items, query, onOpen, emptyHint }) => {
   const nowMs = useNow().getTime();
   const q = (query || '').trim();
   const filtered = q ? items.filter(i => matchesQuery({ title: i.title, courseNm: '' }, q)) : items;
@@ -169,7 +172,7 @@ export const ScheduleList: React.FC<{
   const past = g.past.filter(i => i.endDate >= pastCut);
   const longOnes = [...g.ongoing, ...g.upcoming].filter(i => i.long);
   if (filtered.length === 0 || g.ongoing.length + g.upcoming.length + past.length === 0) {
-    return <EmptyBox text={q ? '검색 결과가 없어요.' : '일정을 아직 불러오지 않았어요. 학사일정은 LMS 새로고침, 신청 기간은 학사 새로고침 때 받아요.'} />;
+    return <EmptyBox text={q ? '검색 결과가 없어요.' : emptyHint || '일정을 아직 불러오지 않았어요. 학사일정은 LMS 새로고침, 신청 기간은 학사 새로고침 때 받아요.'} />;
   }
   return (
     <div className="space-y-4">

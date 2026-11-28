@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, ExternalLink, Search, X } from 'lucide-react';
 import { AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice } from '../types';
 import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
@@ -26,6 +26,10 @@ export const SearchOverlay: React.FC<{
 }> = ({ open, onClose, state, schedule, onOpenAssignment, onOpenLecture, onOpenNotice, onOpenSchoolNotice, onOpenSchedule }) => {
   const [query, setQuery] = useState('');
   useBackHandler(open, onClose);
+  // 닫으면 검색어도 비움 (다시 열 때 새로 찾기)
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
   const q = query.trim();
 
   const groups = useMemo(() => {
@@ -37,28 +41,28 @@ export const SearchOverlay: React.FC<{
         title: '과제·퀴즈',
         rows: state.assignments
           .filter(a => matchesQuery(a, q))
-          .slice(0, LIMIT)
+          .slice(0, LIMIT + 1)
           .map(a => ({ key: a.id, sub: a.courseNm, title: a.title, onClick: () => onOpenAssignment(a) })),
       },
       {
         title: '온라인 강의',
         rows: state.lectures
           .filter(l => matchesQuery({ title: stripLectureProgress(l.title), courseNm: l.courseNm }, q))
-          .slice(0, LIMIT)
+          .slice(0, LIMIT + 1)
           .map(l => ({ key: l.id, sub: l.courseNm, title: stripLectureProgress(l.title), onClick: () => onOpenLecture(l) })),
       },
       {
         title: '과목 공지',
         rows: state.notices
           .filter(n => matchesQuery(n, q))
-          .slice(0, LIMIT)
+          .slice(0, LIMIT + 1)
           .map(n => ({ key: n.id, sub: `${n.courseNm} · ${n.dateStr}`, title: n.title, onClick: () => onOpenNotice(n) })),
       },
       {
         title: '학교 공지',
         rows: mergeSchoolNotices(state.homepage, 'all')
           .filter(n => matchesQuery({ title: n.title, courseNm: boardName(n.boardId) }, q))
-          .slice(0, LIMIT)
+          .slice(0, LIMIT + 1)
           .map(n => ({
             key: `${n.boardId}_${n.artclNo}`,
             sub: `${boardName(n.boardId)} · ${n.dateStr}`,
@@ -72,10 +76,13 @@ export const SearchOverlay: React.FC<{
         rows: schedule
           .filter(s => matchesQuery({ title: s.title, courseNm: '' }, q))
           .sort((a, b) => b.endDate.localeCompare(a.endDate))
-          .slice(0, LIMIT)
+          .slice(0, LIMIT + 1)
           .map(s => ({ key: s.id, sub: formatRange(s), title: s.title, onClick: () => onOpenSchedule(s) })),
       },
-    ].filter(g => g.rows.length > 0);
+    ]
+      .filter(g => g.rows.length > 0)
+      // LIMIT+1개를 받아 넘치면 'N+'로 표시 (더 좁혀 찾도록)
+      .map(g => ({ ...g, more: g.rows.length > LIMIT, rows: g.rows.slice(0, LIMIT) }));
   }, [q, state.assignments, state.lectures, state.notices, state.homepage, schedule, onOpenAssignment, onOpenLecture, onOpenNotice, onOpenSchoolNotice, onOpenSchedule]);
 
   if (!open) return null;
@@ -114,6 +121,7 @@ export const SearchOverlay: React.FC<{
             <div key={g.title} className="space-y-1.5">
               <div className="px-1 text-xs font-black text-zinc-600 dark:text-zinc-300">
                 {g.title} {g.rows.length}
+                {g.more ? '+ (검색어를 더 자세히 적어 보세요)' : ''}
               </div>
               <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
                 {g.rows.map(r => (
