@@ -6,9 +6,10 @@ import { checkAcademicWarnings, findRetakeCandidates } from '../utils/gradeCheck
 import { buildStudentContext, reviewGraduation } from '../utils/graduationCheck';
 import type { AcademicSub } from '../utils/navHistory';
 
-/** 학사 정보를 불러온 적이 있는지 (성적이나 시간표 중 하나라도) */
+/** 학사 정보를 불러온 적이 있는지 (성적·졸업 진단·시간표 중 하나라도) */
 export const hasAcademicData = (academicData?: AcademicData | null): academicData is AcademicData =>
-  !!academicData && (!!academicData.gradeSummary || (academicData.timetable || []).length > 0);
+  !!academicData &&
+  (!!academicData.gradeSummary || !!academicData.graduation || (academicData.timetable || []).length > 0);
 
 /** 학사 하위 화면 이름 (허브 목록 순서). 4단계에서 학업 점검·다전공·학적 등이 더해짐 */
 export const ACADEMIC_SCREENS: Array<{ id: Exclude<AcademicSub, 'hub'>; label: string }> = [
@@ -36,34 +37,43 @@ export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = 
   useEffect(() => {
     if (!hidden) setPeek(false);
   }, [hidden]);
-  // 길게 눌러 보여 준 직후의 클릭은 바깥 줄(화면 이동 버튼)로 넘기지 않음
-  const longPressed = useRef(false);
+  // 앱을 벗어나면 엿보던 값도 바로 가림
+  useEffect(() => {
+    const onVis = () => document.hidden && setPeek(false);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  const startPos = useRef({ x: 0, y: 0 });
   if (!hidden) return <>{children}</>;
-  const start = () => {
-    longPressed.current = false;
+  const start = (e: React.PointerEvent) => {
+    startPos.current = { x: e.clientX, y: e.clientY };
     clearTimeout(pressTimer.current);
     pressTimer.current = setTimeout(() => {
-      longPressed.current = true;
       setPeek(true);
       clearTimeout(peekTimer.current);
       peekTimer.current = setTimeout(() => setPeek(false), PEEK_MS);
+      // 길게 누른 뒤 손을 떼며 생기는 클릭은 바깥 줄(화면 이동 버튼)로 넘기지 않음.
+      // 보여 준 값의 폭이 달라져 손가락이 이 글자 밖에 있어도 막히도록 창 전체에서 한 번 가로챔
+      const swallow = (ev: Event) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 1000);
     }, 450);
   };
   const cancel = () => clearTimeout(pressTimer.current);
+  // 손가락이 조금 떨리는 정도로는 취소하지 않고, 눈에 띄게 움직이면(스크롤) 취소
+  const move = (e: React.PointerEvent) => {
+    if (Math.abs(e.clientX - startPos.current.x) > 10 || Math.abs(e.clientY - startPos.current.y) > 10) cancel();
+  };
   return (
     <span
       aria-label={peek ? undefined : '가려진 값, 길게 눌러 보기'}
       onPointerDown={start}
+      onPointerMove={move}
       onPointerUp={cancel}
-      onPointerLeave={cancel}
       onPointerCancel={cancel}
-      onClick={e => {
-        if (longPressed.current) {
-          e.stopPropagation();
-          e.preventDefault();
-          longPressed.current = false;
-        }
-      }}
       onContextMenu={e => e.preventDefault()}
       className={peek ? undefined : 'select-none tracking-widest text-zinc-400'}
     >
@@ -142,40 +152,44 @@ export const AcademicHub: React.FC<{
 
   const { lines, summary } = useMemo(() => {
     const lines: CheckLine[] = [];
-    const warn = checkAcademicWarnings(grades);
-    if (warn.consecutive > 0) {
-      // 학사경고 여부도 민감 정보라 가리기 중에는 내용과 빨간색을 감춤
-      lines.push({
-        to: 'grades',
-        danger: !hidden,
-        text: (
-          <>
-            학사경고{' '}
-            <Masked hidden={hidden}>
-              {warn.dismissalRisk ? '받음 · 다음 학기에 또 받으면 제적' : `받음 (연속 ${warn.consecutive}회)`}
-            </Masked>
-          </>
-        ),
-      });
+    // 학사경고·재수강은 줄이 있다는 것만으로도 민감 정보라 가리기 중에는 줄 자체를 빼고, 펼쳤을 때만 보여 줌
+    if (!hidden) {
+      const warn = checkAcademicWarnings(grades);
+      if (warn.consecutive > 0) {
+        lines.push({
+          to: 'grades',
+          danger: true,
+          text: warn.dismissalRisk ? '학사경고 받음 · 다음 학기에 또 받으면 제적' : `학사경고 받음 (연속 ${warn.consecutive}회)`,
+        });
+      }
+      const retake = findRetakeCandidates(grades);
+      if (retake.length > 0) lines.push({ to: 'grades', text: `재수강 가능 ${retake.length}과목` });
     }
-    const retake = findRetakeCandidates(grades);
-    if (retake.length > 0) lines.push({ to: 'grades', text: <>재수강 가능 <Masked hidden={hidden}>{retake.length}</Masked>과목</> });
     const review = reviewGraduation(academicData?.graduation, grades, record, buildStudentContext(studentNo, record));
-    const total = review?.credits.find(c => c.key === 'total');
-    if (review && total && (total.remaining > 0 || review.missingCourses.length > 0)) {
-      lines.push({
-        to: 'graduation',
-        text: (
-          <>
+    // 성적으로 취득학점을 계산하지 못했으면(성적 조회 실패 등) 학점 수치를 믿을 수 없어 보여 주지 않음
+    const computed = !!review?.creditsComputed;
+    if (review && computed) {
+      const total = review.credits.find(c => c.key === 'total');
+      const shortAreas = review.credits.filter(c => c.key !== 'total' && c.remaining > 0);
+      const missing = review.missingCourses.length;
+      const parts: React.ReactNode[] = [];
+      if (total && total.remaining > 0) {
+        parts.push(
+          <React.Fragment key="t">
             졸업까지 <Masked hidden={hidden}>{total.remaining}</Masked>학점
-            {review.missingCourses.length > 0 && (
-              <>
-                , 필수 <Masked hidden={hidden}>{review.missingCourses.length}</Masked>개
-              </>
-            )}
-          </>
-        ),
-      });
+          </React.Fragment>
+        );
+      } else if (shortAreas.length > 0) {
+        parts.push(<React.Fragment key="a">{shortAreas.map(c => c.label).join('·')} 학점 부족</React.Fragment>);
+      }
+      if (missing > 0) {
+        parts.push(
+          <React.Fragment key="m">
+            {parts.length > 0 ? ', ' : ''}필수 <Masked hidden={hidden}>{missing}</Masked>개 남음
+          </React.Fragment>
+        );
+      }
+      if (parts.length > 0) lines.push({ to: 'graduation', text: <>{parts}</> });
     }
     const summary: Record<string, React.ReactNode> = {
       grades: grades ? (
@@ -183,7 +197,7 @@ export const AcademicHub: React.FC<{
           누적 평점 <Masked hidden={hidden}>{grades.totalGpa.toFixed(2)}</Masked>
         </>
       ) : null,
-      graduation: academicData?.graduation ? (
+      graduation: academicData?.graduation && computed ? (
         <>
           달성률 <Masked hidden={hidden}>{academicData.graduation.completionPercent}%</Masked>
         </>

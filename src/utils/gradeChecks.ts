@@ -26,6 +26,24 @@ export const isSeasonalSemester = (sem: SemesterGrade) =>
 
 const termLabel = (sem: SemesterGrade) => [sem.year, sem.semester].filter(Boolean).join(' ');
 
+/** 한 해 안의 학기 순서: 1학기 → 여름 계절 → 2학기 → 겨울 계절 */
+function termOrder(sem: SemesterGrade): number {
+  const s = sem.semester || '';
+  if (/하계|여름/.test(s)) return 2;
+  if (/동계|겨울/.test(s)) return 4;
+  if (sem.semesterCode?.trim() === '2' || /(^|\D)2학기/.test(s)) return 3;
+  if (sem.semesterCode?.trim() === '1' || /(^|\D)1학기/.test(s)) return 1;
+  return 5;
+}
+
+/**
+ * 오래된 학기 먼저로 정렬한 사본. 저장된 성적은 최신 학기 먼저(hsctisScraper의 parseGradesData)라
+ * "가장 최근 성적"·"최근부터 연속 경고"를 셀 때는 이 순서로 바꿔서 본다
+ */
+export function chronologicalSemesters(semesters: SemesterGrade[] | undefined): SemesterGrade[] {
+  return [...(semesters || [])].sort((a, b) => Number(a.year) - Number(b.year) || termOrder(a) - termOrder(b));
+}
+
 /** 성적이 아직 안 나온(평점·과목 성적이 모두 비어 있는) 학기 */
 function isPending(sem: SemesterGrade): boolean {
   if (sem.academicWarning) return false;
@@ -46,11 +64,11 @@ export interface RetakeCandidate {
 
 /**
  * 재수강 가능 과목: 같은 과목(코드, 없으면 이름)의 가장 최근 성적이 C+ 이하인 것.
- * 재수강 횟수 한도를 다 쓴 과목은 뺌. 학기 배열은 서버가 준 순서(오래된 학기 먼저)를 따른다고 가정.
+ * 재수강 횟수 한도를 다 쓴 과목은 뺌. 학기는 저장 순서와 상관없이 시간순으로 다시 정렬해서 봄.
  */
 export function findRetakeCandidates(summary: GradeSummary | null | undefined): RetakeCandidate[] {
   const byKey = new Map<string, { latest: GradeSubject; term: string; times: number }>();
-  for (const sem of summary?.semesters || []) {
+  for (const sem of chronologicalSemesters(summary?.semesters)) {
     for (const sub of sem.subjects) {
       const key = (sub.subjCode || sub.subjNm || '').trim();
       if (!key) continue;
@@ -90,7 +108,7 @@ export interface AcademicWarningStatus {
 
 /** 학사경고 이력. 서버의 학사경고 열이 있으면 그대로, 없으면 최초평점평균 1.50 미만으로 판단. 계절학기·성적 미확정 학기는 제외 */
 export function checkAcademicWarnings(summary: GradeSummary | null | undefined): AcademicWarningStatus {
-  const regular = (summary?.semesters || []).filter(s => !isSeasonalSemester(s) && !isPending(s));
+  const regular = chronologicalSemesters(summary?.semesters).filter(s => !isSeasonalSemester(s) && !isPending(s));
   const fromServer = regular.some(s => s.academicWarning != null);
   const warned = regular.map(s =>
     s.academicWarning != null ? s.academicWarning : s.semesterGpa > 0 && s.semesterGpa < WARNING_GPA

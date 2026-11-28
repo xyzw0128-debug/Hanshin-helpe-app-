@@ -401,9 +401,11 @@ export const App: React.FC = () => {
   const [academicRevealed, setAcademicRevealed] = useState(false);
   const canHideAcademic = config?.hideGrades !== false;
   const academicHidden = canHideAcademic && !academicRevealed;
+  // 학사 탭을 떠나거나 가리기 설정을 바꾸면(다시 켰을 때 펼친 채로 남지 않게) 다시 가림
   useEffect(() => {
     if (activeTab !== 'academics') setAcademicRevealed(false);
   }, [activeTab]);
+  useEffect(() => setAcademicRevealed(false), [config?.hideGrades]);
   useEffect(() => {
     const onHidden = () => {
       if (document.hidden) setAcademicRevealed(false);
@@ -1010,7 +1012,7 @@ export const App: React.FC = () => {
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            section={activeTab === 'classes' ? 'timetable' : (academicSub as 'grades' | 'graduation')}
+            section={activeTab === 'classes' ? 'timetable' : (academicSub as Exclude<ViewState['academic'], 'hub'>)}
             hidden={activeTab === 'academics' && academicHidden}
             onReveal={() => setAcademicRevealed(true)}
           />

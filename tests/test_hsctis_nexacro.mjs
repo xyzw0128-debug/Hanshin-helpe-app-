@@ -3265,6 +3265,10 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
   // 서버 판정이 있으면 평점보다 우선
   const withServer = { ...summary, semesters: summary.semesters.map((s, i) => (i === 3 ? { ...s, academicWarning: false } : i === 2 ? { ...s, academicWarning: true } : s)) };
   assert.deepStrictEqual([gc.checkAcademicWarnings(withServer).consecutive, gc.checkAcademicWarnings(withServer).fromServer], [0, true]);
+  // 저장된 성적은 최신 학기 먼저(parseGradesData) → 순서를 뒤집어도 결과가 같아야 함
+  const newestFirst = { ...summary, semesters: [...summary.semesters].reverse() };
+  assert.deepStrictEqual(gc.findRetakeCandidates(newestFirst), rc, '최신 학기 먼저여도 재수강 같음');
+  assert.deepStrictEqual(gc.checkAcademicWarnings(newestFirst), w, '최신 학기 먼저여도 학사경고 같음');
   const two = { ...summary, semesters: summary.semesters.slice(0, 3) };
   assert.deepStrictEqual([gc.checkAcademicWarnings(two).consecutive, gc.checkAcademicWarnings(two).dismissalRisk], [2, true]);
 

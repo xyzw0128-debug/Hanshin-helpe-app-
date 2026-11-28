@@ -22,7 +22,10 @@ import { SUBJECT_PALETTE, MergedTimetableItem, mergeDayTimetable, parseClassMinu
 export { SUBJECT_PALETTE, mergeDayTimetable } from '../utils/timetable';
 export type { TimetablePaletteColor, MergedTimetableItem } from '../utils/timetable';
 
-export type AcademicSection = 'timetable' | 'graduation' | 'grades';
+import type { AcademicSub } from '../utils/navHistory';
+
+/** 이 화면이 그리는 것: 수업 > 시간표, 학사 하위 화면 */
+export type AcademicSection = 'timetable' | Exclude<AcademicSub, 'hub'>;
 
 interface AcademicViewProps {
   academicData?: AcademicData;
@@ -157,7 +160,7 @@ export const AcademicView: React.FC<AcademicViewProps> = ({
     [mergedTimetableByDay, selectedDay]
   );
 
-  if (!academicData || (!gradeSummary && timetable.length === 0)) {
+  if (!academicData || (!gradeSummary && !graduation && timetable.length === 0)) {
     return (
       <div className="space-y-4 pb-6">
         <div className="p-6 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl text-center shadow-sm space-y-3.5">
