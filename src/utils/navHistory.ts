@@ -1,7 +1,9 @@
 /** 하단 탭 (docs/ia-redesign.md 2.1) */
 export type MainTab = 'home' | 'todo' | 'news' | 'classes' | 'academics';
-/** 할 일 탭의 하위 화면 */
-export type TodoSub = 'assignments' | 'lectures';
+/** 할 일 탭의 하위 화면 (전체 = 과제·퀴즈·강의를 마감순으로 섞은 목록, 기본) */
+export type TodoSub = 'all' | 'assignments' | 'lectures';
+/** 수업 탭의 하위 화면 */
+export type ClassesSub = 'timetable' | 'courses';
 /** 학사 탭의 하위 화면 (학사 허브는 3단계에서) */
 export type AcademicSub = 'grades' | 'graduation';
 
@@ -10,12 +12,27 @@ export interface ViewState {
   tab: MainTab;
   todoSub: TodoSub;
   academic: AcademicSub;
+  classesSub: ClassesSub;
+  /** 수업 > 과목에서 연 과목 상세 (course_id). null이면 과목 목록 */
+  courseId: string | null;
 }
 
 export const MAX_NAV_HISTORY = 20;
 
-export const sameView = (a: ViewState, b: ViewState) =>
-  a.tab === b.tab && a.todoSub === b.todoSub && a.academic === b.academic;
+/** 같은 화면인지: 그 탭에 보이는 하위 상태만 비교 (다른 탭의 하위 상태는 화면을 바꾸지 않음) */
+export function sameView(a: ViewState, b: ViewState): boolean {
+  if (a.tab !== b.tab) return false;
+  switch (a.tab) {
+    case 'todo':
+      return a.todoSub === b.todoSub;
+    case 'classes':
+      return a.classesSub === b.classesSub && a.courseId === b.courseId;
+    case 'academics':
+      return a.academic === b.academic;
+    default:
+      return true;
+  }
+}
 
 /**
  * cur → next로 옮길 때의 뒤로가기 기록.
@@ -40,8 +57,12 @@ export interface ResolvedOpenTarget {
  * (docs/ia-redesign.md 4.1 변환표, 최소 두 버전 유지).
  */
 export function resolveOpenTarget(target: string, itemId?: string | null): ResolvedOpenTarget | null {
-  const [tab, sub] = (target || '').split(':');
+  let [tab, sub] = (target || '').split(':');
+  // 옛 홈페이지 새 글 알림은 home + itemId "hp_<게시판>_<글번호>"로 왔음 → 학교 공지
+  if (tab === 'home' && itemId && itemId.startsWith('hp_')) [tab, sub] = ['news', 'school'];
   if (tab === 'home') return { view: { tab: 'home' } };
+  if (tab === 'todo' && !sub) return { view: { tab: 'todo', todoSub: 'all' } };
+  if (tab === 'news' && !sub) return { view: { tab: 'news' } };
   if ((tab === 'todo' || tab === 'lms') && (sub === 'assignments' || sub === 'lectures')) {
     return { view: { tab: 'todo', todoSub: sub }, ...(sub === 'assignments' && itemId ? { item: 'assignment' } : {}) };
   }
@@ -53,7 +74,7 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   if ((tab === 'news' && sub === 'schedule') || (tab === 'academics' && sub === 'schedule')) {
     return { view: { tab: 'academics' } };
   }
-  if (tab === 'classes') return { view: { tab: 'classes' } };
+  if (tab === 'classes') return { view: { tab: 'classes', classesSub: 'timetable', courseId: null } };
   if (tab === 'academics') {
     return { view: sub === 'grades' || sub === 'graduation' ? { tab: 'academics', academic: sub } : { tab: 'academics' } };
   }

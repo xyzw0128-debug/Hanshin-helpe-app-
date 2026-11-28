@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCw, ChevronDown, CheckCircle, Search, Settings, X } from 'lucide-react';
-import { AppStateData, AssignmentItem, NoticeItem } from '../types';
+import { RotateCw, CheckCircle, Search, Settings, X } from 'lucide-react';
+import { AppStateData, AssignmentItem, LectureItem, NoticeItem } from '../types';
 import { SubjectFilter } from './SubjectFilter';
 import { AssignmentCard } from './AssignmentCard';
 import { LectureCard } from './LectureCard';
 import { NoticeCard } from './NoticeCard';
 import { formatSyncTime, parseNoticeDate } from '../utils/date';
-import { isActiveAssignment, isActiveLecture } from '../utils/lmsItems';
+import { isActiveAssignment, isActiveLecture, isQuizItem } from '../utils/lmsItems';
+import { parseLectureDeadline } from '../services/lmsScraper';
+import type { TodoSub } from '../utils/navHistory';
 import { useNow } from '../hooks/useNow';
 import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
 
 /** 할 일 탭(과제·퀴즈, 강의)과 소식 탭(과목 공지)이 나눠 쓰는 LMS 목록 화면 */
-export type LmsSubTab = 'assignments' | 'lectures' | 'notices';
+export type LmsSubTab = TodoSub | 'notices';
 
 interface LmsViewProps {
   state: AppStateData;
@@ -22,7 +24,7 @@ interface LmsViewProps {
   readNoticeIds: Set<string>;
   onOpenAssignment: (a: AssignmentItem) => void;
   onOpenNotice: (n: NoticeItem) => void;
-  onMarkAllRead: () => void;
+  onMarkAllRead: (ids: string[]) => void;
   /** 검색어 (null = 검색 닫힘) */
   query: string | null;
 }
@@ -38,45 +40,203 @@ export function matchesQuery(item: { title: string; courseNm: string }, query: s
     .every(term => haystack.includes(term));
 }
 
-const EmptyBox: React.FC<{ text: string }> = ({ text }) => (
+export const EmptyBox: React.FC<{ text: string }> = ({ text }) => (
   <div className="p-8 text-center bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800">
     <p className="text-xs font-bold text-zinc-600 dark:text-zinc-300">{text}</p>
   </div>
 );
 
-/** 진행 중 목록 아래에 접어 두는 "지난 항목" 영역 */
-const PastSection: React.FC<{ count: number; forceOpen?: boolean; children: React.ReactNode }> = ({
-  count,
-  forceOpen,
-  children,
-}) => {
-  const [userOpen, setOpen] = useState(false);
-  const open = userOpen || !!forceOpen; // 검색 중에는 지난 항목도 펼쳐서 보여 줌
-  if (count === 0) return null;
+/** 할 일 상태 거르기: 미완료 = 마감 전 미제출·미수강, 완료 = 제출·수강함, 모두 = 마감이 지난 미제출까지 전부 */
+export type TodoStatus = 'pending' | 'done' | 'all';
+const STATUS_OPTIONS: Array<{ id: TodoStatus; label: string }> = [
+  { id: 'pending', label: '미완료' },
+  { id: 'done', label: '완료' },
+  { id: 'all', label: '모두' },
+];
+
+/** 작은 알약 모양 선택 버튼 묶음 (상태 거르기, 안 읽음만 등) */
+export function Chips<T extends string>({
+  options,
+  active,
+  onChange,
+  label,
+}: {
+  options: Array<{ id: T; label: string }>;
+  active: T;
+  onChange: (id: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1.5">
+      {options.map(o => {
+        const on = o.id === active;
+        return (
+          <button
+            key={o.id}
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(o.id)}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+              on
+                ? 'bg-hs-700 dark:bg-hs-500 text-white'
+                : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+type TodoRow =
+  | { kind: 'assignment'; item: AssignmentItem; ms: number; active: boolean; done: boolean }
+  | { kind: 'lecture'; item: LectureItem; ms: number; active: boolean; done: boolean };
+
+/** 진행 중은 마감 빠른 순, 그 밖(완료·마감 지남)은 그 뒤에 최근 마감 순 */
+function sortRows(rows: TodoRow[]): TodoRow[] {
+  return [...rows].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    return a.active ? a.ms - b.ms : b.ms - a.ms;
+  });
+}
+
+/**
+ * 할 일 목록: 과제·퀴즈와 온라인 강의를 마감순으로 (sub가 'all'이면 섞고 종류 꼬리표).
+ * 할 일 탭과 수업 > 과목 상세가 함께 쓴다. 상태 거르기는 검색 중에는 무시(모두에서 찾음)
+ */
+export const TodoList: React.FC<{
+  assignments: AssignmentItem[];
+  lectures: LectureItem[];
+  sub: TodoSub;
+  query?: string;
+  onOpenAssignment: (a: AssignmentItem) => void;
+  /** 저장된 과목이 없을 때(첫 동기화 전) 문구 */
+  notSynced?: boolean;
+}> = ({ assignments, lectures, sub, query, onOpenAssignment, notSynced }) => {
+  const nowMs = useNow().getTime();
+  const [status, setStatus] = useState<TodoStatus>('pending');
+  const q = (query || '').trim();
+  const effective: TodoStatus = q ? 'all' : status;
+
+  const rows = useMemo(() => {
+    const out: TodoRow[] = [];
+    if (sub !== 'lectures') {
+      for (const a of assignments) {
+        const ms = a.deadlineDate ? new Date(a.deadlineDate).getTime() : Infinity;
+        out.push({ kind: 'assignment', item: a, ms, active: isActiveAssignment(a, nowMs), done: a.isSubmitted });
+      }
+    }
+    if (sub !== 'assignments') {
+      for (const l of lectures) {
+        out.push({ kind: 'lecture', item: l, ms: parseLectureDeadline(l.periodStr), active: isActiveLecture(l, nowMs), done: l.isAttended });
+      }
+    }
+    return sortRows(out);
+  }, [assignments, lectures, sub, nowMs]);
+
+  const shown = rows.filter(r => (effective === 'pending' ? r.active : effective === 'done' ? r.done : true));
+  const kindName = sub === 'lectures' ? '온라인 강의' : sub === 'assignments' ? '과제·퀴즈' : '할 일';
+  const emptyText = q
+    ? '검색 결과가 없어요.'
+    : notSynced
+    ? 'LMS 동기화를 진행해주세요.'
+    : effective === 'pending'
+    ? `남은 ${kindName}이 없어요.`
+    : effective === 'done'
+    ? `완료한 ${kindName}이 없어요.`
+    : `${kindName}이 없어요.`;
+
   return (
     <div className="space-y-2.5">
-      <button
-        onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-1 py-1.5 text-xs font-bold text-zinc-500 dark:text-zinc-400"
-      >
-        <span>지난 항목 ({count})</span>
-        <ChevronDown className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && <div className="space-y-2.5 opacity-90">{children}</div>}
+      {!q && <Chips<TodoStatus> label="상태" options={STATUS_OPTIONS} active={status} onChange={setStatus} />}
+      {shown.length === 0 ? (
+        <EmptyBox text={emptyText} />
+      ) : (
+        shown.map(r =>
+          r.kind === 'assignment' ? (
+            <AssignmentCard
+              key={r.item.id}
+              item={r.item}
+              nowMs={nowMs}
+              kindLabel={sub === 'all' ? (isQuizItem(r.item) ? '퀴즈' : '과제') : undefined}
+              onClick={() => onOpenAssignment(r.item)}
+            />
+          ) : (
+            <LectureCard key={r.item.id} item={r.item} nowMs={nowMs} kindLabel={sub === 'all' ? '강의' : undefined} />
+          )
+        )
+      )}
+    </div>
+  );
+};
+
+/** 과목 공지 목록: 최신 날짜순, 안 읽음만 거르기, 모두 읽음. 소식 탭과 과목 상세가 함께 쓴다 */
+export const NoticeList: React.FC<{
+  notices: NoticeItem[];
+  readNoticeIds: Set<string>;
+  query?: string;
+  onOpenNotice: (n: NoticeItem) => void;
+  onMarkAllRead: (ids: string[]) => void;
+}> = ({ notices, readNoticeIds, query, onOpenNotice, onMarkAllRead }) => {
+  const [unreadOnly, setUnreadOnly] = useState<'all' | 'unread'>('all');
+  const q = (query || '').trim();
+  const sorted = useMemo(
+    () => [...notices].sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr)),
+    [notices]
+  );
+  const unreadIds = sorted.filter(n => !readNoticeIds.has(n.id)).map(n => n.id);
+  const shown = unreadOnly === 'unread' && !q ? sorted.filter(n => !readNoticeIds.has(n.id)) : sorted;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between text-xs px-0.5">
+        {q ? (
+          <span className="text-zinc-500 font-semibold">최신 날짜순</span>
+        ) : (
+          <Chips<"all" | "unread">
+            label="읽음 거르기"
+            options={[
+              { id: 'all', label: '전체' },
+              { id: 'unread', label: `안 읽음 ${unreadIds.length}` },
+            ]}
+            active={unreadOnly}
+            onChange={setUnreadOnly}
+          />
+        )}
+        <button
+          onClick={() => onMarkAllRead(unreadIds)}
+          disabled={unreadIds.length === 0}
+          className="text-xs font-bold text-hs-700 dark:text-hs-200 bg-hs-100 dark:bg-hs-900 px-2 py-0.5 rounded-full flex items-center gap-1 active:scale-95 transition-all disabled:opacity-40"
+        >
+          <CheckCircle className="w-3 h-3" />
+          모두 읽음
+        </button>
+      </div>
+      {shown.length === 0 ? (
+        <EmptyBox text={q ? '검색 결과가 없어요.' : unreadOnly === 'unread' ? '안 읽은 공지가 없어요.' : '공지사항이 없습니다.'} />
+      ) : (
+        shown.map(item => (
+          <NoticeCard key={item.id} item={item} isRead={readNoticeIds.has(item.id)} onClick={() => onOpenNotice(item)} />
+        ))
+      )}
     </div>
   );
 };
 
 export const LMS_SUB_TABS: Array<{ id: LmsSubTab; label: string }> = [
+  { id: 'all', label: '전체' },
   { id: 'assignments', label: '과제·퀴즈' },
   { id: 'lectures', label: '온라인 강의' },
   { id: 'notices', label: '과목 공지' },
 ];
 
-export const TODO_TABS: LmsSubTab[] = ['assignments', 'lectures'];
+export const TODO_TABS: TodoSub[] = ['all', 'assignments', 'lectures'];
 export const NEWS_TABS: LmsSubTab[] = ['notices'];
 
 const SEARCH_PLACEHOLDER: Record<LmsSubTab, string> = {
+  all: '과제·강의',
   assignments: '과제·강의',
   lectures: '과제·강의',
   notices: '공지',
@@ -98,6 +258,7 @@ export const LmsHeader: React.FC<{
 }> = ({ title, tabs, state, subTab, onSubTabChange, readNoticeIds, query, onQueryChange, isSyncing, onSync, onOpenSettings }) => {
   const nowMs = useNow().getTime();
   const badgeFor = (id: LmsSubTab): number => {
+    if (id === 'all') return badgeFor('assignments') + badgeFor('lectures');
     if (id === 'assignments') return state.assignments.filter(a => isActiveAssignment(a, nowMs)).length;
     if (id === 'lectures') return state.lectures.filter(l => isActiveLecture(l, nowMs)).length;
     if (id === 'notices') return state.notices.filter(n => !readNoticeIds.has(n.id)).length;
@@ -177,7 +338,6 @@ export const LmsView: React.FC<LmsViewProps> = ({
   // 과목 필터는 서브탭이 바뀔 때마다(다른 화면에서 이동해 온 경우 포함) "전체"로 초기화
   const [selectedSubject, setSelectedSubject] = useState('전체');
   useEffect(() => setSelectedSubject('전체'), [subTab]);
-  const changeSubTab = (sub: LmsSubTab) => onSubTabChange(sub);
 
   const subjectList = useMemo(
     () => ['전체', ...Array.from(new Set(state.courses.map(c => c.course_nm)))],
@@ -188,27 +348,16 @@ export const LmsView: React.FC<LmsViewProps> = ({
       i => !q || matchesQuery(i, q)
     );
 
-  const nowMs = useNow().getTime();
   const assignments = bySubject(state.assignments);
-  const activeAssignments = assignments.filter(a => isActiveAssignment(a, nowMs));
-  const pastAssignments = assignments.filter(a => !isActiveAssignment(a, nowMs));
-
   const lectures = bySubject(state.lectures);
-  const activeLectures = lectures.filter(l => isActiveLecture(l, nowMs));
-  const pastLectures = lectures.filter(l => !isActiveLecture(l, nowMs));
-
-  const notices = useMemo(
-    () => [...state.notices].sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr)),
-    [state.notices]
-  );
-  const filteredNotices = bySubject(notices);
-  const unreadCount = state.notices.filter(n => !readNoticeIds.has(n.id)).length;
+  const notices = bySubject(state.notices);
 
   // 검색 중: 하위 탭별 결과 수 (다른 탭에 있는 결과로 바로 이동)
   const resultCounts: Record<LmsSubTab, number> = {
+    all: assignments.length + lectures.length,
     assignments: assignments.length,
     lectures: lectures.length,
-    notices: filteredNotices.length,
+    notices: notices.length,
   };
 
   return (
@@ -219,7 +368,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
           {LMS_SUB_TABS.filter(t => tabs.includes(t.id)).map(t => (
             <button
               key={t.id}
-              onClick={() => changeSubTab(t.id)}
+              onClick={() => onSubTabChange(t.id)}
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 subTab === t.id
                   ? 'bg-hs-700 dark:bg-hs-500 text-white'
@@ -236,76 +385,23 @@ export const LmsView: React.FC<LmsViewProps> = ({
 
       <SubjectFilter subjects={subjectList} selectedSubject={selectedSubject} onSelectSubject={setSelectedSubject} />
 
-      {subTab === 'assignments' && (
-        <div className="space-y-2.5">
-          {activeAssignments.length === 0 ? (
-            <EmptyBox
-              text={
-                q
-                  ? pastAssignments.length > 0
-                    ? '진행 중인 항목 중에는 결과가 없어요.'
-                    : '검색 결과가 없어요.'
-                  : state.courses.length === 0
-                  ? 'LMS 동기화를 진행해주세요.'
-                  : '진행 중인 과제·퀴즈가 없습니다.'
-              }
-            />
-          ) : (
-            activeAssignments.map(item => (
-              <AssignmentCard key={item.id} item={item} nowMs={nowMs} onClick={() => onOpenAssignment(item)} />
-            ))
-          )}
-          <PastSection count={pastAssignments.length} forceOpen={!!q}>
-            {pastAssignments.map(item => (
-              <AssignmentCard key={item.id} item={item} nowMs={nowMs} onClick={() => onOpenAssignment(item)} />
-            ))}
-          </PastSection>
-        </div>
-      )}
-
-      {subTab === 'lectures' && (
-        <div className="space-y-2.5">
-          {activeLectures.length === 0 ? (
-            <EmptyBox
-              text={q ? (pastLectures.length > 0 ? '진행 중인 강의 중에는 결과가 없어요.' : '검색 결과가 없어요.') : '수강할 온라인 강의가 없습니다.'}
-            />
-          ) : (
-            activeLectures.map(item => <LectureCard key={item.id} item={item} nowMs={nowMs} />)
-          )}
-          <PastSection count={pastLectures.length} forceOpen={!!q}>
-            {pastLectures.map(item => (
-              <LectureCard key={item.id} item={item} nowMs={nowMs} />
-            ))}
-          </PastSection>
-        </div>
-      )}
-
-      {subTab === 'notices' && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs px-1">
-            <span className="text-zinc-500 font-semibold">최신 날짜순</span>
-            <button
-              onClick={onMarkAllRead}
-              disabled={unreadCount === 0}
-              className="text-xs font-bold text-hs-700 dark:text-hs-200 bg-hs-100 dark:bg-hs-900 px-2 py-0.5 rounded-full flex items-center gap-1 active:scale-95 transition-all disabled:opacity-40"
-            >
-              <CheckCircle className="w-3 h-3" />
-              모두 읽음
-            </button>
-          </div>
-          {filteredNotices.length === 0 ? (
-            <EmptyBox text={q ? '검색 결과가 없어요.' : '공지사항이 없습니다.'} />
-          ) : (
-            filteredNotices.map(item => (
-              <NoticeCard
-                key={item.id}
-                item={item}
-                isRead={readNoticeIds.has(item.id)}
-                onClick={() => onOpenNotice(item)}
-              />
-            ))
-          )}
-        </div>
+      {subTab === 'notices' ? (
+        <NoticeList
+          notices={notices}
+          readNoticeIds={readNoticeIds}
+          query={q}
+          onOpenNotice={onOpenNotice}
+          onMarkAllRead={onMarkAllRead}
+        />
+      ) : (
+        <TodoList
+          assignments={assignments}
+          lectures={lectures}
+          sub={subTab}
+          query={q}
+          onOpenAssignment={onOpenAssignment}
+          notSynced={state.courses.length === 0}
+        />
       )}
     </div>
   );

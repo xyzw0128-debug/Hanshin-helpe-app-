@@ -149,7 +149,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => onNavigate({ tab: 'classes' })}
                 className="w-full py-3 text-xs font-semibold text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl"
               >
-                학사 탭에서 시간표를 불러오면 여기에 표시됩니다
+                수업 탭에서 시간표를 불러오면 여기에 표시됩니다
               </button>
             ) : todayClasses.length === 0 ? (
               <div className="py-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
@@ -232,7 +232,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       case 'deadlines':
         return (
           <div key={id} className={cardClass}>
-            <CardTitle title="마감 임박" action={{ label: '전체', onClick: () => onNavigate({ tab: 'todo', sub: 'assignments' }) }} />
+            <CardTitle title="마감 임박" action={{ label: '전체', onClick: () => onNavigate({ tab: 'todo', sub: 'all' }) }} />
             {deadlines.length === 0 ? (
               <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                 다가오는 마감이 없습니다

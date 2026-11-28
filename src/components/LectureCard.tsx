@@ -9,9 +9,11 @@ interface LectureCardProps {
   item: LectureItem;
   /** 지금 시각(ms, 매 분 바뀜). 이 값이 바뀌어야 다시 그려져 남은 시간이 멈춰 있지 않음 (React.memo) */
   nowMs: number;
+  /** 할 일 > 전체처럼 종류가 섞인 목록에서 보여 줄 종류 꼬리표 (과제·퀴즈·강의) */
+  kindLabel?: string;
 }
 
-const LectureCardInner: React.FC<LectureCardProps> = ({ item, nowMs }) => {
+const LectureCardInner: React.FC<LectureCardProps> = ({ item, nowMs, kindLabel }) => {
   const done = item.isAttended;
   const deadlineMs = parseLectureDeadline(item.periodStr);
   const hasDeadline = Number.isFinite(deadlineMs);
@@ -64,7 +66,14 @@ const LectureCardInner: React.FC<LectureCardProps> = ({ item, nowMs }) => {
       </div>
 
       <div>
-        <span className="text-xs text-hs-700 dark:text-hs-300 font-semibold">{item.courseNm}</span>
+        <span className="text-xs text-hs-700 dark:text-hs-300 font-semibold">
+          {kindLabel && (
+            <span className="mr-1.5 px-1.5 py-px rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-bold text-zinc-500 dark:text-zinc-400 align-[1px]">
+              {kindLabel}
+            </span>
+          )}
+          {item.courseNm}
+        </span>
         <h4 className="text-sm font-bold text-zinc-900 dark:text-white leading-snug mt-0.5">
           {stripLectureProgress(item.title)}
         </h4>

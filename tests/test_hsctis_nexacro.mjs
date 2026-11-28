@@ -2531,7 +2531,7 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
 
   // 화면 기록: 홈으로 가면 비움, 같은 화면은 한 번만, 이전 화면부터 거슬러 올라감
   const { nextNavHistory, resolveOpenTarget } = await import('../src/utils/navHistory.ts');
-  const v = (tab, todoSub = 'assignments', academic = 'grades') => ({ tab, todoSub, academic });
+  const v = (tab, todoSub = 'assignments', academic = 'grades', classesSub = 'timetable', courseId = null) => ({ tab, todoSub, academic, classesSub, courseId });
   let h = [];
   h = nextNavHistory(h, v('home'), v('todo'));
   h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
@@ -2541,6 +2541,16 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.deepStrictEqual(h, [v('home'), v('todo', 'lectures'), v('academics')], '할 일로 돌아오면 기록의 할 일은 빠짐');
   assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('todo')), h, '같은 화면이면 그대로');
   assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('home')), [], '홈 탭으로 가면 비움');
+  // 수업 > 과목 → 과목 상세: 뒤로가기로 과목 목록에 돌아옴
+  const courses = v('classes', 'all', 'grades', 'courses');
+  const detail = v('classes', 'all', 'grades', 'courses', 'C1');
+  assert.deepStrictEqual(nextNavHistory([], courses, detail), [courses], '과목 상세 아래에 과목 목록');
+  // 다른 탭의 하위 상태가 달라도 같은 화면 (소식 → 할 일 하위 탭 바꿈 → 소식: 기록에 소식이 두 번 남지 않음)
+  h = nextNavHistory([], v('home'), v('news'));
+  h = nextNavHistory(h, v('news'), v('todo'));
+  h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
+  h = nextNavHistory(h, v('todo', 'lectures'), v('news', 'lectures'));
+  assert.deepStrictEqual(h.map(x => x.tab), ['home', 'todo', 'todo'], '소식은 한 번만');
 
   // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/ia-redesign.md 4.1)
   const rt = resolveOpenTarget;
@@ -2554,9 +2564,11 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'academics' } });
   assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'home' } }, '학교 공지 (화면은 4단계)');
   assert.deepStrictEqual(rt('home', 'hp_274_1'), { view: { tab: 'home' } });
-  assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes' } });
+  assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes', classesSub: 'timetable', courseId: null } });
   assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
   assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
+  assert.deepStrictEqual(rt('todo'), { view: { tab: 'todo', todoSub: 'all' } }, '하위 없이 할 일 → 전체');
+  assert.deepStrictEqual(rt('news'), { view: { tab: 'news' } });
   assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
