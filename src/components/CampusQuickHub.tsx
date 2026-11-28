@@ -2,6 +2,12 @@ import React, { useState, useCallback } from 'react';
 import { MapPin, Edit3, Library, ExternalLink, Loader2 } from 'lucide-react';
 import { launchCampusApp } from '../utils/campusLauncher';
 
+const CAMPUS_SITES = [
+  { label: 'LMS', url: 'https://lms.hs.ac.kr' },
+  { label: '종합정보', url: 'https://hsctis.hs.ac.kr' },
+  { label: '중앙도서관', url: 'https://hslib.hs.ac.kr' },
+];
+
 const CampusQuickHubInner: React.FC = () => {
   const [launchingApp, setLaunchingApp] = useState<string | null>(null);
 
@@ -92,6 +98,20 @@ const CampusQuickHubInner: React.FC = () => {
             모바일 이용증
           </span>
         </button>
+      </div>
+
+      {/* 웹사이트 (예전 전체메뉴에 있던 바로가기) */}
+      <div className="flex gap-1.5">
+        {CAMPUS_SITES.map(site => (
+          <button
+            key={site.label}
+            onClick={() => window.open(site.url, '_blank', 'noopener,noreferrer')}
+            className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 active:scale-95"
+          >
+            {site.label}
+            <ExternalLink className="w-2.5 h-2.5" />
+          </button>
+        ))}
       </div>
     </div>
   );

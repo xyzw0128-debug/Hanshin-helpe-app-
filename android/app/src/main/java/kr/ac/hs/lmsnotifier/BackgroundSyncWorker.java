@@ -578,7 +578,7 @@ public class BackgroundSyncWorker extends Worker {
         // 누르면 해당 목록으로 (한 건이면 그 항목을 바로 엶)
         boolean allLectures = true;
         for (TodoItem item : newItems) allLectures &= "tab2".equals(item.tab);
-        String target = allLectures ? "lms:lectures" : "lms:assignments";
+        String target = allLectures ? "todo:lectures" : "todo:assignments";
         String itemId = newItems.size() == 1 && !allLectures ? first.id : null;
 
         // 항목 ID 기반 결정론적 알림 ID (재실행 시 같은 항목 알림은 덮어쓰기)
@@ -604,7 +604,7 @@ public class BackgroundSyncWorker extends Worker {
         StringBuilder idSeed = new StringBuilder("notice|");
         for (TodoItem n : notices) idSeed.append(n.id).append('|');
         DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대학교 LMS 백그라운드 할일 알림",
-                idSeed.toString().hashCode() & 0x7FFFFFFF, title, text, "lms:notices", notices.size() == 1 ? first.id : null);
+                idSeed.toString().hashCode() & 0x7FFFFFFF, title, text, "news:notices", notices.size() == 1 ? first.id : null);
     }
 
     private void updateStatus(Context context, String status, int itemsCount) {

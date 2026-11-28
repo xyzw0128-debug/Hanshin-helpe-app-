@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCw, ChevronDown, CheckCircle, FolderOpen, Search, X } from 'lucide-react';
+import { RotateCw, ChevronDown, CheckCircle, Search, Settings, X } from 'lucide-react';
 import { AppStateData, AssignmentItem, NoticeItem } from '../types';
 import { SubjectFilter } from './SubjectFilter';
 import { AssignmentCard } from './AssignmentCard';
@@ -7,14 +7,16 @@ import { LectureCard } from './LectureCard';
 import { NoticeCard } from './NoticeCard';
 import { formatSyncTime, parseNoticeDate } from '../utils/date';
 import { isActiveAssignment, isActiveLecture } from '../utils/lmsItems';
-import { parseLectureDeadline } from '../services/lmsScraper';
 import { useNow } from '../hooks/useNow';
 import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
 
-export type LmsSubTab = 'assignments' | 'lectures' | 'notices' | 'materials';
+/** 할 일 탭(과제·퀴즈, 강의)과 소식 탭(과목 공지)이 나눠 쓰는 LMS 목록 화면 */
+export type LmsSubTab = 'assignments' | 'lectures' | 'notices';
 
 interface LmsViewProps {
   state: AppStateData;
+  /** 이 탭에 있는 하위 화면 (검색 결과 수를 보여 줄 범위) */
+  tabs: LmsSubTab[];
   subTab: LmsSubTab;
   onSubTabChange: (sub: LmsSubTab) => void;
   readNoticeIds: Set<string>;
@@ -68,12 +70,22 @@ const PastSection: React.FC<{ count: number; forceOpen?: boolean; children: Reac
 export const LMS_SUB_TABS: Array<{ id: LmsSubTab; label: string }> = [
   { id: 'assignments', label: '과제·퀴즈' },
   { id: 'lectures', label: '온라인 강의' },
-  { id: 'notices', label: '공지' },
-  { id: 'materials', label: '자료실' },
+  { id: 'notices', label: '과목 공지' },
 ];
 
-/** LMS 상단 바: 제목(또는 검색창) · 검색 · 새로고침 · 하위 탭 */
+export const TODO_TABS: LmsSubTab[] = ['assignments', 'lectures'];
+export const NEWS_TABS: LmsSubTab[] = ['notices'];
+
+const SEARCH_PLACEHOLDER: Record<LmsSubTab, string> = {
+  assignments: '과제·강의',
+  lectures: '과제·강의',
+  notices: '공지',
+};
+
+/** 할 일·소식 상단 바: 제목(또는 검색창) · 검색 · 새로고침 · 설정 · 하위 탭(둘 이상일 때) */
 export const LmsHeader: React.FC<{
+  title: string;
+  tabs: LmsSubTab[];
   state: AppStateData;
   subTab: LmsSubTab;
   onSubTabChange: (sub: LmsSubTab) => void;
@@ -82,7 +94,8 @@ export const LmsHeader: React.FC<{
   onQueryChange: (q: string | null) => void;
   isSyncing: boolean;
   onSync: () => void;
-}> = ({ state, subTab, onSubTabChange, readNoticeIds, query, onQueryChange, isSyncing, onSync }) => {
+  onOpenSettings: () => void;
+}> = ({ title, tabs, state, subTab, onSubTabChange, readNoticeIds, query, onQueryChange, isSyncing, onSync, onOpenSettings }) => {
   const nowMs = useNow().getTime();
   const badgeFor = (id: LmsSubTab): number => {
     if (id === 'assignments') return state.assignments.filter(a => isActiveAssignment(a, nowMs)).length;
@@ -102,10 +115,10 @@ export const LmsHeader: React.FC<{
               autoFocus
               type="text"
               enterKeyHint="search"
-              aria-label="LMS 검색어"
+              aria-label={`${title} 검색어`}
               value={query}
               onChange={e => onQueryChange(e.target.value)}
-              placeholder="과제·강의·공지·자료 제목이나 과목명"
+              placeholder={`${SEARCH_PLACEHOLDER[subTab]} 제목이나 과목명`}
               className="w-full bg-zinc-100 dark:bg-zinc-800 rounded-xl pl-9 pr-9 py-2.5 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-hs-400"
             />
             {query.trim() && (
@@ -126,26 +139,32 @@ export const LmsHeader: React.FC<{
           </button>
         </div>
       ) : (
-        <HeaderTitleRow title="LMS" subtitle={syncLabel ? `${syncLabel} 동기화` : undefined}>
-          <HeaderIconButton label="LMS 검색" onClick={() => onQueryChange('')}>
+        <HeaderTitleRow title={title} subtitle={syncLabel ? `${syncLabel} 동기화` : undefined}>
+          <HeaderIconButton label={`${title} 검색`} onClick={() => onQueryChange('')}>
             <Search className="w-5 h-5" />
           </HeaderIconButton>
           <HeaderIconButton label="LMS 새로고침" onClick={onSync} disabled={isSyncing}>
             <RotateCw className={`w-5 h-5 ${isSyncing ? 'animate-spin' : ''}`} />
           </HeaderIconButton>
+          <HeaderIconButton label="설정" onClick={onOpenSettings}>
+            <Settings className="w-5 h-5" />
+          </HeaderIconButton>
         </HeaderTitleRow>
       )}
-      <HeaderTabs
-        tabs={LMS_SUB_TABS.map(t => ({ ...t, badge: badgeFor(t.id) }))}
-        active={subTab}
-        onChange={onSubTabChange}
-      />
+      {tabs.length > 1 && (
+        <HeaderTabs
+          tabs={LMS_SUB_TABS.filter(t => tabs.includes(t.id)).map(t => ({ ...t, badge: badgeFor(t.id) }))}
+          active={subTab}
+          onChange={onSubTabChange}
+        />
+      )}
     </>
   );
 };
 
 export const LmsView: React.FC<LmsViewProps> = ({
   state,
+  tabs,
   subTab,
   onSubTabChange,
   readNoticeIds,
@@ -185,22 +204,19 @@ export const LmsView: React.FC<LmsViewProps> = ({
   const filteredNotices = bySubject(notices);
   const unreadCount = state.notices.filter(n => !readNoticeIds.has(n.id)).length;
 
-  const materials = bySubject(state.materials || []);
-
   // 검색 중: 하위 탭별 결과 수 (다른 탭에 있는 결과로 바로 이동)
   const resultCounts: Record<LmsSubTab, number> = {
     assignments: assignments.length,
     lectures: lectures.length,
     notices: filteredNotices.length,
-    materials: materials.length,
   };
 
   return (
     <div className="space-y-3.5">
-      {/* 검색 중: 하위 탭별 결과 수 */}
-      {q && (
+      {/* 검색 중: 하위 탭별 결과 수 (하위 탭이 둘 이상일 때) */}
+      {q && tabs.length > 1 && (
         <div className="flex flex-wrap gap-1.5 px-0.5">
-          {LMS_SUB_TABS.map(t => (
+          {LMS_SUB_TABS.filter(t => tabs.includes(t.id)).map(t => (
             <button
               key={t.id}
               onClick={() => changeSubTab(t.id)}
@@ -289,33 +305,6 @@ export const LmsView: React.FC<LmsViewProps> = ({
               />
             ))
           )}
-        </div>
-      )}
-
-      {subTab === 'materials' && (
-        <div className="space-y-2">
-          {materials.length === 0 ? (
-            <EmptyBox text={q ? '검색 결과가 없어요.' : '자료실에 올라온 자료가 없습니다.'} />
-          ) : (
-            materials.map(m => (
-              <div
-                key={m.id}
-                className="flex items-start gap-3 p-3.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm"
-              >
-                <FolderOpen className="w-4 h-4 mt-0.5 flex-shrink-0 text-hs-700 dark:text-hs-400" />
-                <div className="flex-1 min-w-0">
-                  <div className="text-[11px] font-semibold text-hs-700 dark:text-hs-300 truncate">{m.courseNm}</div>
-                  <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug">{m.title}</div>
-                  {parseLectureDeadline(m.dateStr) > nowMs && parseLectureDeadline(m.dateStr) !== Infinity && (
-                    <div className="text-[11px] text-zinc-400 mt-0.5">
-                      {m.dateStr.replace(/[()]/g, '').replace(/종료시한\s*:\s*/, '열람 기한 ')}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-          <p className="text-[11px] text-zinc-400 text-center pt-1">자료 파일은 LMS 웹사이트의 강의실에서 받을 수 있습니다</p>
         </div>
       )}
     </div>

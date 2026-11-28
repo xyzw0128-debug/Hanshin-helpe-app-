@@ -63,7 +63,7 @@ export async function syncDeadlineReminders(
   }
 }
 
-export type TabType = 'home' | 'lms' | 'academics' | 'menu';
+export type TabType = import('../utils/navHistory').MainTab;
 
 export interface SyncOptions {
   silent?: boolean;
@@ -111,7 +111,7 @@ export function useLmsSync(
             `🏫 [${board} 공지] 새 글`,
             n.title,
             `hp_${n.boardId}_${n.artclNo}`,
-            { open: 'home', itemId: `hp_${n.boardId}_${n.artclNo}` }
+            { open: 'news:school', itemId: `hp_${n.boardId}_${n.artclNo}` }
           );
         }
       }
@@ -130,7 +130,7 @@ export function useLmsSync(
     const activeState = curState || stateRef.current;
     if (!activeCfg || !activeCfg.userId || !activeCfg.userPw) {
       if (!silent) {
-        setActiveTab('menu');
+        setActiveTab('home');
         showToast('로그인을 위해 아이디와 비밀번호를 먼저 입력해주세요.');
       }
       return;
@@ -396,7 +396,7 @@ export function useLmsSync(
               `📝 [${a.courseNm}] 새 과제 등록!`,
               `${a.title}\n기한: ${a.deadlineStr}`,
               a.id,
-              { open: 'lms:assignments', itemId: a.id }
+              { open: 'todo:assignments', itemId: a.id }
             );
           }
           if (activeCfg.discordWebhookUrl) {
@@ -417,7 +417,7 @@ export function useLmsSync(
               `${prefix}[${n.courseNm}] 새 공지사항`,
               `${n.title}\n${n.summaryLines[0] || ''}`,
               n.id,
-              { open: 'lms:notices', itemId: n.id }
+              { open: 'news:notices', itemId: n.id }
             );
           }
           if (activeCfg.discordWebhookUrl) {

@@ -29,7 +29,7 @@ public class MainActivity extends BridgeActivity {
 
     private long lastBackPressedAt = 0;
 
-    /** 알림·위젯에서 앱의 특정 화면을 여는 인텐트. target 예: "lms:assignments", itemId: 열 항목 ID(없으면 null) */
+    /** 알림·위젯에서 앱의 특정 화면을 여는 인텐트. target 예: "todo:assignments", itemId: 열 항목 ID(없으면 null) */
     static Intent openIntent(Context context, String target, String itemId) {
         Intent intent = new Intent(context, MainActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);

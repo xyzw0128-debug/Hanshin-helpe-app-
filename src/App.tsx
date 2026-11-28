@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
-import { Home, BookOpen, GraduationCap, Menu, CheckCircle, MonitorSmartphone, RotateCw, Download, X } from 'lucide-react';
+import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, MonitorSmartphone, RotateCw, Download, X } from 'lucide-react';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting } from './types';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
@@ -16,19 +16,18 @@ import { setRootBack, useBackHandler } from './services/backNav';
 import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
 import { useSwipeTabs } from './hooks/useSwipeTabs';
+import { useNow } from './hooks/useNow';
 import { initDebugLog, debugLog } from './services/debugLog';
 import { applyReleasePolicy } from './services/buildPolicy';
 import { canRelogin, isSyncPaused, onSyncPausedChange, resumeSync } from './services/sessionGuard';
 import { normalizeHomeCards } from './utils/homeCards';
-import { nextNavHistory, sameView, ViewState } from './utils/navHistory';
+import { MainTab, nextNavHistory, resolveOpenTarget, sameView, ViewState } from './utils/navHistory';
+import { isActiveAssignment } from './utils/lmsItems';
 
 import { DetailBottomSheet } from './components/DetailBottomSheet';
-import type { AcademicSection } from './components/AcademicView';
 import { HomeView, HomeHeader, HomeNavigateTarget } from './components/HomeView';
-import { LmsView, LmsHeader, LmsSubTab, LMS_SUB_TABS } from './components/LmsView';
+import { LmsView, LmsHeader, TODO_TABS, NEWS_TABS } from './components/LmsView';
 import { AcademicHeader, ACADEMIC_SECTIONS, hasAcademicData } from './components/AcademicHeader';
-import { HeaderTitleRow } from './components/TabHeader';
-import { MenuView, MenuSubpage } from './components/MenuView';
 import { SubpageLayout } from './components/SubpageLayout';
 import { ExitHint } from './components/ExitHint';
 
@@ -48,16 +47,20 @@ const loadHsctis = () =>
 const CREDENTIALS_REJECTED_NOTICE =
   '저장된 비밀번호가 맞지 않아 로그아웃했어요. 포털 비밀번호를 바꿨다면 새 비밀번호로 로그인해 주세요. (여러 번 틀리면 포털 계정이 잠길 수 있어요)';
 
-export type MainTab = 'home' | 'lms' | 'academics' | 'menu';
+export type { MainTab } from './utils/navHistory';
 
-const SUBPAGE_TITLES: Record<MenuSubpage, string> = {
+/** 화면 위에 쌓이는 하위 화면 */
+type Subpage = 'settings' | 'homeEdit' | 'appInfo' | 'licenses';
+
+/** 수업 탭은 시간표 하나 (과목 목록은 2단계에서) */
+const CLASSES_SECTIONS = [{ id: 'timetable' as const, label: '시간표' }];
+
+const SUBPAGE_TITLES: Record<Subpage, string> = {
   settings: '설정',
   homeEdit: '홈 화면 편집',
   appInfo: '앱 정보',
   licenses: '오픈소스 라이선스',
 };
-
-const LMS_SUBS: LmsSubTab[] = ['assignments', 'lectures', 'notices', 'materials'];
 
 const EMPTY_STATE: AppStateData = {
   lastSyncTime: null,
@@ -68,6 +71,9 @@ const EMPTY_STATE: AppStateData = {
   seenItemKeys: [],
   sentReminders: {},
 };
+
+/** 할 일 탭 배지에 셀 마감 범위 */
+const DUE_SOON_MS = 24 * 60 * 60 * 1000;
 
 /** 앱으로 돌아왔을 때 마지막 동기화가 이보다 오래됐으면 세션이 살아 있어도 다시 동기화 */
 const RESUME_SYNC_AFTER_MS = 10 * 60 * 1000;
@@ -87,9 +93,9 @@ export const App: React.FC = () => {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<MainTab>('home');
-  const [lmsSubTab, setLmsSubTab] = useState<LmsSubTab>('assignments');
-  const [academicSection, setAcademicSection] = useState<AcademicSection>('timetable');
-  const [subpages, setSubpages] = useState<MenuSubpage[]>([]);
+  const [todoSub, setTodoSub] = useState<ViewState['todoSub']>('assignments');
+  const [academicSub, setAcademicSub] = useState<ViewState['academic']>('grades');
+  const [subpages, setSubpages] = useState<Subpage[]>([]);
   const [isAcademicSyncing, setIsAcademicSyncing] = useState(false);
 
   const [selectedAssignment, setSelectedAssignment] = useState<AssignmentItem | null>(null);
@@ -109,17 +115,17 @@ export const App: React.FC = () => {
   };
 
   // ---------- 화면 이동과 안드로이드 뒤로가기 ----------
-  // 화면(탭·LMS 하위 탭·학사 섹션)을 옮길 때마다 직전 화면을 기록해 두고, 뒤로가기는 열린 창을 먼저 닫은 뒤
+  // 화면(탭·할 일 하위 탭·학사 하위 탭)을 옮길 때마다 직전 화면을 기록해 두고, 뒤로가기는 열린 창을 먼저 닫은 뒤
   // 기록을 거슬러 이전 화면 → 홈으로 돌아간다. 홈 탭으로 가면 기록을 비워 홈에서는 "한 번 더 누르면 종료".
   // (WebView history는 쓰지 않음: services/backNav.ts 참고)
   const [navHistory, setNavHistory] = useState<ViewState[]>([]);
-  const viewRef = useRef<ViewState>({ tab: activeTab, lmsSub: lmsSubTab, academic: academicSection });
-  viewRef.current = { tab: activeTab, lmsSub: lmsSubTab, academic: academicSection };
+  const viewRef = useRef<ViewState>({ tab: activeTab, todoSub, academic: academicSub });
+  viewRef.current = { tab: activeTab, todoSub, academic: academicSub };
 
   const applyView = (v: ViewState) => {
     setActiveTab(v.tab);
-    setLmsSubTab(v.lmsSub);
-    setAcademicSection(v.academic);
+    setTodoSub(v.todoSub);
+    setAcademicSub(v.academic);
   };
 
   const goTo = useCallback((patch: Partial<ViewState>) => {
@@ -202,19 +208,28 @@ export const App: React.FC = () => {
   useBackHandler(subpages.length > 0, closeTopSubpage);
   useBackHandler(sheetOpen, closeSheet);
 
-  // LMS 검색 (null = 닫힘). 뒤로가기로 닫고, 다른 탭으로 가면 닫음
+  // 할 일·소식 검색 (null = 닫힘). 뒤로가기로 닫고, 다른 탭으로 가면 닫음
+  const isLmsTab = activeTab === 'todo' || activeTab === 'news';
   const [lmsQuery, setLmsQuery] = useState<string | null>(null);
-  useBackHandler(lmsQuery !== null && activeTab === 'lms', () => setLmsQuery(null));
+  useBackHandler(lmsQuery !== null && isLmsTab, () => setLmsQuery(null));
   useEffect(() => {
-    if (activeTab !== 'lms') setLmsQuery(null);
+    setLmsQuery(null);
   }, [activeTab]);
 
-  const openSubpage = (page: MenuSubpage) => setSubpages(prev => [...prev, page]);
+  const openSubpage = (page: Subpage) => setSubpages(prev => [...prev, page]);
+  const openSettings = () => openSubpage('settings');
 
   const openAssignment = (a: AssignmentItem) => setSelectedAssignment(a);
 
   // ---------- 공지 읽음 ----------
   const readNoticeIdSet = useMemo(() => new Set(state.readNoticeIds || []), [state.readNoticeIds]);
+
+  // 하단 탭 배지: 할 일 = 24시간 안에 마감되는 미제출 과제·퀴즈, 소식 = 안 읽은 과목 공지
+  const nowMs = useNow().getTime();
+  const dueSoonCount = state.assignments.filter(
+    a => isActiveAssignment(a, nowMs) && !!a.deadlineDate && new Date(a.deadlineDate).getTime() - nowMs <= DUE_SOON_MS
+  ).length;
+  const unreadNoticeCount = state.notices.filter(n => !readNoticeIdSet.has(n.id)).length;
 
   const markNoticesRead = (ids: string[]) => {
     const current = new Set(stateRef.current.readNoticeIds || []);
@@ -377,10 +392,10 @@ export const App: React.FC = () => {
     }
   };
 
-  // 학사 탭 전환 시 학사 데이터가 없으면 자동 동기화 시도 (실패 후 무한 재시도 방지)
+  // 수업·학사 탭 전환 시 학사 데이터가 없으면 자동 동기화 시도 (실패 후 무한 재시도 방지)
   useEffect(() => {
     if (
-      activeTab === 'academics' &&
+      (activeTab === 'academics' || activeTab === 'classes') &&
       config?.userId &&
       config?.userPw &&
       !state.academicData &&
@@ -475,8 +490,9 @@ export const App: React.FC = () => {
 
   // ---------- 탭 이동 ----------
   const navigate = (target: HomeNavigateTarget) => {
-    if (target.tab === 'lms') goTo({ tab: 'lms', lmsSub: target.sub });
-    else goTo({ tab: 'academics', ...(target.sub ? { academic: target.sub } : {}) });
+    if (target.tab === 'todo') goTo({ tab: 'todo', todoSub: target.sub });
+    else if (target.tab === 'academics') goTo({ tab: 'academics', ...(target.sub ? { academic: target.sub } : {}) });
+    else goTo({ tab: target.tab });
   };
 
   const homeCards: HomeCardSetting[] = useMemo(() => normalizeHomeCards(config?.homeCards), [config?.homeCards]);
@@ -516,19 +532,19 @@ export const App: React.FC = () => {
 
   // ---------- 알림·위젯을 눌러 연 화면 ----------
   // 항목이 아직 목록에 없으면(백그라운드에서 먼저 알게 된 새 항목) 동기화가 끝난 뒤 한 번 더 찾아 연다
-  const pendingOpenItemRef = useRef<{ sub: LmsSubTab; itemId: string } | null>(null);
+  const pendingOpenItemRef = useRef<{ kind: 'assignment' | 'notice'; itemId: string } | null>(null);
   const tryOpenPendingItem = () => {
     const pending = pendingOpenItemRef.current;
     if (!pending) return;
     const st = stateRef.current;
-    if (pending.sub === 'assignments') {
+    if (pending.kind === 'assignment') {
       const a = st.assignments.find(x => x.id === pending.itemId);
       if (a) {
         pendingOpenItemRef.current = null;
         setSelectedNotice(null);
         setSelectedAssignment(a);
       }
-    } else if (pending.sub === 'notices') {
+    } else if (pending.kind === 'notice') {
       const n = st.notices.find(x => x.id === pending.itemId);
       if (n) {
         pendingOpenItemRef.current = null;
@@ -546,17 +562,13 @@ export const App: React.FC = () => {
     setSubpages([]);
     closeSheet();
     setLmsQuery(null);
-    const [tab, sub] = t.target.split(':');
-    if (tab === 'lms' && LMS_SUBS.includes(sub as LmsSubTab)) {
-      goTo({ tab: 'lms', lmsSub: sub as LmsSubTab });
-      pendingOpenItemRef.current = t.itemId ? { sub: sub as LmsSubTab, itemId: t.itemId } : null;
-      tryOpenPendingItem();
-    } else if (tab === 'academics') {
-      // 학사일정 마감 알림 (일정 화면은 나중에 추가 → 지금은 학사 탭)
-      goTo({ tab: 'academics' });
-    } else if (tab === 'home') {
-      goHome();
-    }
+    // 옛 이름(lms:*, academics:schedule)도 새 화면으로 바꿔 받음 (utils/navHistory.ts)
+    const r = resolveOpenTarget(t.target, t.itemId);
+    if (!r) return;
+    if (r.view.tab === 'home') goHome();
+    else goTo(r.view);
+    pendingOpenItemRef.current = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
+    tryOpenPendingItem();
   };
   useEffect(() => {
     if (!loggedIn) return;
@@ -589,28 +601,28 @@ export const App: React.FC = () => {
     });
   }, [loggedIn]);
 
-  // ---------- 당겨서 새로고침 (홈·LMS) ----------
-  // 학사 탭은 새로고침마다 종합정보 SSO 로그인을 하므로 실수로 당겨 로그인되지 않게 새로고침 버튼으로만
+  // ---------- 당겨서 새로고침 (홈·할 일·소식) ----------
+  // 수업·학사 탭은 새로고침마다 종합정보 SSO 로그인을 하므로 실수로 당겨 로그인되지 않게 새로고침 버튼으로만
   const contentRef = useRef<HTMLDivElement>(null);
   const pullDistance = usePullToRefresh(contentRef, {
-    enabled: loggedIn && (activeTab === 'home' || activeTab === 'lms') && !isSyncing,
+    enabled: loggedIn && (activeTab === 'home' || isLmsTab) && !isSyncing,
     onRefresh: () => performSync(),
   });
 
-  // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (LMS·학사) ----------
-  // 위쪽 하위 탭을 일일이 누르지 않아도 되게. 하단 탭(홈·LMS·학사·전체메뉴)은 넘기지 않음
+  // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (할 일·학사) ----------
+  // 위쪽 하위 탭을 일일이 누르지 않아도 되게. 하단 탭은 넘기지 않음
   const pageRef = useRef<HTMLDivElement>(null);
   useSwipeTabs(contentRef, pageRef, {
     tabs: !loggedIn
       ? null
-      : activeTab === 'lms'
-      ? LMS_SUB_TABS.map(t => t.id)
+      : activeTab === 'todo'
+      ? TODO_TABS
       : activeTab === 'academics' && hasAcademicData(state.academicData)
       ? ACADEMIC_SECTIONS.map(t => t.id)
       : null,
-    active: activeTab === 'lms' ? lmsSubTab : academicSection,
+    active: activeTab === 'todo' ? todoSub : academicSub,
     onChange: id =>
-      goTo(activeTab === 'lms' ? { lmsSub: id as LmsSubTab } : { academic: id as AcademicSection }),
+      goTo(activeTab === 'todo' ? { todoSub: id as ViewState['todoSub'] } : { academic: id as ViewState['academic'] }),
   });
 
   // 본문이 상단 바 아래로 밀려 올라갔으면 상단 바에 그림자. 화면(탭·하위 탭)을 바꾸면 본문을 맨 위부터 보여 줌
@@ -618,7 +630,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
     setScrolled(false);
-  }, [activeTab, lmsSubTab, academicSection]);
+  }, [activeTab, todoSub, academicSub]);
 
   if (!config) {
     return (
@@ -691,11 +703,12 @@ export const App: React.FC = () => {
 
   const topSubpage = subpages[subpages.length - 1];
 
-  const tabs: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const tabs: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'home', label: '홈', icon: Home },
-    { id: 'lms', label: 'LMS', icon: BookOpen },
+    { id: 'todo', label: '할 일', icon: ListTodo, badge: dueSoonCount },
+    { id: 'news', label: '소식', icon: Megaphone, badge: unreadNoticeCount },
+    { id: 'classes', label: '수업', icon: CalendarDays },
     { id: 'academics', label: '학사', icon: GraduationCap },
-    { id: 'menu', label: '전체메뉴', icon: Menu },
   ];
 
   return (
@@ -728,30 +741,36 @@ export const App: React.FC = () => {
             lastSyncAt={state.lastSyncAt}
             isSyncing={isSyncing}
             onSync={() => performSync()}
+            onOpenSettings={openSettings}
           />
         )}
-        {activeTab === 'lms' && (
+        {isLmsTab && (
           <LmsHeader
+            title={activeTab === 'todo' ? '할 일' : '소식'}
+            tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
             state={state}
-            subTab={lmsSubTab}
-            onSubTabChange={sub => goTo({ lmsSub: sub })}
+            subTab={activeTab === 'todo' ? todoSub : 'notices'}
+            onSubTabChange={sub => sub !== 'notices' && goTo({ todoSub: sub })}
             readNoticeIds={readNoticeIdSet}
             query={lmsQuery}
             onQueryChange={setLmsQuery}
             isSyncing={isSyncing}
             onSync={() => performSync()}
+            onOpenSettings={openSettings}
           />
         )}
-        {activeTab === 'academics' && (
+        {(activeTab === 'classes' || activeTab === 'academics') && (
           <AcademicHeader
+            title={activeTab === 'classes' ? '수업' : '학사'}
+            sections={activeTab === 'classes' ? CLASSES_SECTIONS : ACADEMIC_SECTIONS}
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            section={academicSection}
-            onSectionChange={sec => goTo({ academic: sec })}
+            section={activeTab === 'classes' ? 'timetable' : academicSub}
+            onSectionChange={sec => sec !== 'timetable' && goTo({ academic: sec })}
+            onOpenSettings={openSettings}
           />
         )}
-        {activeTab === 'menu' && <HeaderTitleRow title="전체메뉴" />}
       </header>
 
       {/* 메인 콘텐츠 */}
@@ -797,7 +816,7 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
-        {syncPaused && (activeTab === 'home' || activeTab === 'lms') && (
+        {syncPaused && (activeTab === 'home' || isLmsTab) && (
           <div className="mb-3.5 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-2xl flex items-start gap-2.5">
             <MonitorSmartphone className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0">
@@ -832,11 +851,13 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeTab === 'lms' && (
+        {isLmsTab && (
           <LmsView
+            key={activeTab}
             state={state}
-            subTab={lmsSubTab}
-            onSubTabChange={sub => goTo({ lmsSub: sub })}
+            tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
+            subTab={activeTab === 'todo' ? todoSub : 'notices'}
+            onSubTabChange={sub => sub !== 'notices' && goTo({ todoSub: sub })}
             query={lmsQuery}
             readNoticeIds={readNoticeIdSet}
             onOpenAssignment={openAssignment}
@@ -845,20 +866,16 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeTab === 'academics' && (
+        {(activeTab === 'classes' || activeTab === 'academics') && (
           <Suspense fallback={<div className="h-40 bg-zinc-200/60 dark:bg-zinc-800/60 rounded-2xl animate-pulse" />}>
           <AcademicView
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            section={academicSection}
+            section={activeTab === 'classes' ? 'timetable' : academicSub}
             hideGrades={config.hideGrades}
           />
           </Suspense>
-        )}
-
-        {activeTab === 'menu' && (
-          <MenuView profile={profile} onOpenSubpage={openSubpage} onNavigate={navigate} onLogout={handleLogout} />
         )}
         </div>
       </div>
@@ -873,6 +890,12 @@ export const App: React.FC = () => {
               onUpdate={updateConfig}
               onChangeAccount={changeAccount}
               onOpenHomeEdit={() => openSubpage('homeEdit')}
+              profile={profile}
+              onOpenAppInfo={() => openSubpage('appInfo')}
+              onLogout={() => {
+                setSubpages([]);
+                handleLogout();
+              }}
             />
           )}
           {topSubpage === 'homeEdit' && (
@@ -900,7 +923,14 @@ export const App: React.FC = () => {
               }`}
             >
               {active && <span className="absolute -top-2 h-0.5 w-8 rounded-full bg-hs-700 dark:bg-hs-400" />}
-              <t.icon className="w-5 h-5" />
+              <span className="relative">
+                <t.icon className="w-5 h-5" />
+                {!!t.badge && (
+                  <span className="absolute -top-1.5 left-3 min-w-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black leading-[15px] text-center">
+                    {t.badge > 99 ? '99+' : t.badge}
+                  </span>
+                )}
+              </span>
               <span className={`text-[11px] ${active ? 'font-bold' : 'font-semibold'}`}>{t.label}</span>
             </button>
           );

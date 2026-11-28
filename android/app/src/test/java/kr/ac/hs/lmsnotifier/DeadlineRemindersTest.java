@@ -101,7 +101,7 @@ public class DeadlineRemindersTest {
         assertEquals(0, r.removed.size());
         assertEquals(2, r.next.size());
         assertEquals(DeadlineReminders.KIND_SCHEDULE, r.next.get(0).kind);
-        assertEquals("academics:schedule", DeadlineReminders.openTarget(sc));
+        assertEquals("news:schedule", DeadlineReminders.openTarget(sc));
         assertEquals("📅 [학사일정] 내일 마감", DeadlineReminders.notificationTitle(sc, DeadlineReminders.SLOT_D1));
         assertEquals("⏰ [과목] 마감 하루 전",
                 DeadlineReminders.notificationTitle(reminder("x", "2026.10.20 18:00"), DeadlineReminders.SLOT_D1));

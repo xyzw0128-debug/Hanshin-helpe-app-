@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-/** 알림·위젯으로 열린 화면. target 예: "lms:assignments", "lms:notices", "home" */
+/** 알림·위젯으로 열린 화면. target 예: "todo:assignments", "news:notices", "home" (utils/navHistory.ts의 resolveOpenTarget) */
 export interface OpenTarget {
   target?: string;
   itemId?: string;

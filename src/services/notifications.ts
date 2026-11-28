@@ -52,7 +52,7 @@ export function toNotificationNumericId(
   return hashNotificationId(defaultSeed);
 }
 
-/** 알림을 눌렀을 때 열 화면 (App의 openTarget과 같은 형식, 예: open "lms:notices" + itemId) */
+/** 알림을 눌렀을 때 열 화면 (App의 openTarget과 같은 형식, 예: open "news:notices" + itemId) */
 export interface NotificationOpenExtra {
   open: string;
   itemId?: string;

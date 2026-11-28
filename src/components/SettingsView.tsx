@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle } from 'lucide-react';
-import { UserConfig } from '../types';
+import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
+import { StudentProfile, UserConfig } from '../types';
 import { NotificationService, isValidDiscordWebhookUrl } from '../services/notifications';
 import { getBackgroundSyncStatus, BackgroundSyncStatus } from '../services/backgroundSync';
 import { isDebugBuild } from '../services/debugLog';
@@ -50,6 +50,10 @@ interface SettingsViewProps {
   /** 아이디·비밀번호 변경은 LMS 로그인 확인 후 저장 (성공 여부 반환) */
   onChangeAccount: (userId: string, userPw: string) => Promise<boolean>;
   onOpenHomeEdit: () => void;
+  /** 계정·앱 정보 (예전 전체메뉴에 있던 것) */
+  profile: StudentProfile;
+  onOpenAppInfo: () => void;
+  onLogout: () => void;
 }
 
 const sectionClass =
@@ -106,7 +110,15 @@ const SecretInput: React.FC<{ value: string; onChange: (v: string) => void; plac
   );
 };
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, onChangeAccount, onOpenHomeEdit }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  config,
+  onUpdate,
+  onChangeAccount,
+  onOpenHomeEdit,
+  profile,
+  onOpenAppInfo,
+  onLogout,
+}) => {
   const release = isReleaseBuild();
   const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const refreshBgStatus = () => getBackgroundSyncStatus().then(setBgStatus);
@@ -432,6 +444,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, on
       </div>
         </>
       )}
+
+      <SectionTitle>계정·앱</SectionTitle>
+      <div className={sectionClass}>
+        <div className="px-4 py-3">
+          <div className="text-sm font-bold text-zinc-800 dark:text-zinc-100">{profile.name || '한신대학교 학생'}</div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            {[profile.dept, profile.gradeYear, profile.studentNo && `학번 ${profile.studentNo}`].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        <button onClick={onOpenAppInfo} className="w-full flex items-center justify-between px-4 py-3 text-left">
+          <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">앱 정보</span>
+          <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
+        </button>
+        <button
+          onClick={onLogout}
+          className="w-full flex items-center gap-1.5 px-4 py-3 text-left text-sm font-semibold text-red-600 dark:text-red-400"
+        >
+          <LogOut className="w-4 h-4" />
+          로그아웃
+        </button>
+      </div>
     </div>
   );
 };

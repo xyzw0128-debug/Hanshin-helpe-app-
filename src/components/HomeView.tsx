@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Award,
   SlidersHorizontal,
+  Settings,
 } from 'lucide-react';
 import { AppStateData, AssignmentItem, HomeCardSetting, NoticeItem } from '../types';
 import { CampusQuickHub } from './CampusQuickHub';
@@ -18,11 +19,14 @@ import { parseLectureDeadline, stripLectureProgress } from '../services/lmsScrap
 import { formatDeadlineBadge, formatSyncTime, formatTodayLabel, parseNoticeDate } from '../utils/date';
 import { isActiveAssignment, isActiveLecture, isQuizItem } from '../utils/lmsItems';
 import { useNow } from '../hooks/useNow';
-import { HeaderTitleRow } from './TabHeader';
+import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
+import type { AcademicSub, TodoSub } from '../utils/navHistory';
 
 export type HomeNavigateTarget =
-  | { tab: 'lms'; sub: 'assignments' | 'lectures' | 'notices' | 'materials' }
-  | { tab: 'academics'; sub?: 'timetable' | 'graduation' | 'grades' };
+  | { tab: 'todo'; sub: TodoSub }
+  | { tab: 'news' }
+  | { tab: 'classes' }
+  | { tab: 'academics'; sub?: AcademicSub };
 
 interface HomeViewProps {
   state: AppStateData;
@@ -51,7 +55,7 @@ const CardTitle: React.FC<{ title: string; action?: { label: string; onClick: ()
 
 const minutesOfDay = (d: Date) => d.getHours() * 60 + d.getMinutes();
 
-/** 홈 상단 바: 인사 · 오늘 날짜 · 새로고침 */
+/** 홈 상단 바: 인사 · 오늘 날짜 · 새로고침 · 설정 */
 export const HomeHeader: React.FC<{
   displayName: string;
   lastSyncTime: string | null;
@@ -59,7 +63,8 @@ export const HomeHeader: React.FC<{
   lastSyncAt?: number;
   isSyncing: boolean;
   onSync: () => void;
-}> = ({ displayName, lastSyncTime, lastSyncAt, isSyncing, onSync }) => {
+  onOpenSettings: () => void;
+}> = ({ displayName, lastSyncTime, lastSyncAt, isSyncing, onSync, onOpenSettings }) => {
   const now = useNow();
   return (
     <HeaderTitleRow title={`${displayName}님, 안녕하세요`} subtitle={formatTodayLabel(now)}>
@@ -72,6 +77,9 @@ export const HomeHeader: React.FC<{
         <RotateCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
         {(lastSyncAt ? formatSyncTime(lastSyncAt, now) : lastSyncTime) || '동기화'}
       </button>
+      <HeaderIconButton label="설정" onClick={onOpenSettings}>
+        <Settings className="w-5 h-5" />
+      </HeaderIconButton>
     </HeaderTitleRow>
   );
 };
@@ -135,10 +143,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         const nextIdx = todayClasses.findIndex(c => c.endMinutes > nowMin);
         return (
           <div key={id} className={cardClass}>
-            <CardTitle title="오늘 수업" action={{ label: '시간표', onClick: () => onNavigate({ tab: 'academics', sub: 'timetable' }) }} />
+            <CardTitle title="오늘 수업" action={{ label: '시간표', onClick: () => onNavigate({ tab: 'classes' }) }} />
             {!state.academicData ? (
               <button
-                onClick={() => onNavigate({ tab: 'academics', sub: 'timetable' })}
+                onClick={() => onNavigate({ tab: 'classes' })}
                 className="w-full py-3 text-xs font-semibold text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl"
               >
                 학사 탭에서 시간표를 불러오면 여기에 표시됩니다
@@ -201,9 +209,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       case 'summaryChips': {
         const chips = [
-          { label: '미제출 과제', value: pendingAssignments, color: 'text-red-600 dark:text-red-400', onClick: () => onNavigate({ tab: 'lms', sub: 'assignments' }) },
-          { label: '미수강 강의', value: pendingLectures, color: 'text-amber-600 dark:text-amber-400', onClick: () => onNavigate({ tab: 'lms', sub: 'lectures' }) },
-          { label: '안 읽은 공지', value: unreadNotices, color: 'text-hs-700 dark:text-hs-300', onClick: () => onNavigate({ tab: 'lms', sub: 'notices' }) },
+          { label: '미제출 과제', value: pendingAssignments, color: 'text-red-600 dark:text-red-400', onClick: () => onNavigate({ tab: 'todo', sub: 'assignments' }) },
+          { label: '미수강 강의', value: pendingLectures, color: 'text-amber-600 dark:text-amber-400', onClick: () => onNavigate({ tab: 'todo', sub: 'lectures' }) },
+          { label: '안 읽은 공지', value: unreadNotices, color: 'text-hs-700 dark:text-hs-300', onClick: () => onNavigate({ tab: 'news' }) },
         ];
         return (
           <div key={id} className="grid grid-cols-3 gap-2">
@@ -224,7 +232,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       case 'deadlines':
         return (
           <div key={id} className={cardClass}>
-            <CardTitle title="마감 임박" action={{ label: '전체', onClick: () => onNavigate({ tab: 'lms', sub: 'assignments' }) }} />
+            <CardTitle title="마감 임박" action={{ label: '전체', onClick: () => onNavigate({ tab: 'todo', sub: 'assignments' }) }} />
             {deadlines.length === 0 ? (
               <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                 다가오는 마감이 없습니다
@@ -240,7 +248,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <button
                       key={d.key}
                       onClick={() =>
-                        d.kind === 'assignment' ? onOpenAssignment(d.item) : onNavigate({ tab: 'lms', sub: 'lectures' })
+                        d.kind === 'assignment' ? onOpenAssignment(d.item) : onNavigate({ tab: 'todo', sub: 'lectures' })
                       }
                       className="w-full flex items-center gap-2.5 py-2 text-left"
                     >
@@ -273,7 +281,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       case 'recentNotices':
         return (
           <div key={id} className={cardClass}>
-            <CardTitle title="최근 공지" action={{ label: '전체', onClick: () => onNavigate({ tab: 'lms', sub: 'notices' }) }} />
+            <CardTitle title="최근 공지" action={{ label: '전체', onClick: () => onNavigate({ tab: 'news' }) }} />
             {recentNotices.length === 0 ? (
               <div className="py-3 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">공지사항이 없습니다</div>
             ) : (

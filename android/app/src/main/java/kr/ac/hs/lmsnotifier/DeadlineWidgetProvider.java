@@ -110,7 +110,7 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_meta, meta(items.size(), checkedAt, now));
 
         PendingIntent open = PendingIntent.getActivity(context, REQ_OPEN,
-                MainActivity.openIntent(context, "lms:assignments", null),
+                MainActivity.openIntent(context, "todo:assignments", null),
                 PendingIntent.FLAG_UPDATE_CURRENT | DeadlineReminders.immutableFlag());
         views.setOnClickPendingIntent(R.id.widget_root, open);
         return views;

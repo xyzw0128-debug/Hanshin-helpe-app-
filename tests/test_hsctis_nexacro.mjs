@@ -2530,17 +2530,34 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(items.find(i => i.id === 'l1').deadlineMs, new Date(2026, 9, 8, 23, 59).getTime());
 
   // 화면 기록: 홈으로 가면 비움, 같은 화면은 한 번만, 이전 화면부터 거슬러 올라감
-  const { nextNavHistory } = await import('../src/utils/navHistory.ts');
-  const v = (tab, lmsSub = 'assignments', academic = 'timetable') => ({ tab, lmsSub, academic });
+  const { nextNavHistory, resolveOpenTarget } = await import('../src/utils/navHistory.ts');
+  const v = (tab, todoSub = 'assignments', academic = 'grades') => ({ tab, todoSub, academic });
   let h = [];
-  h = nextNavHistory(h, v('home'), v('lms'));
-  h = nextNavHistory(h, v('lms'), v('lms', 'notices'));
-  h = nextNavHistory(h, v('lms', 'notices'), v('academics'));
-  assert.deepStrictEqual(h, [v('home'), v('lms'), v('lms', 'notices')]);
-  h = nextNavHistory(h, v('academics'), v('lms'));
-  assert.deepStrictEqual(h, [v('home'), v('lms', 'notices'), v('academics')], 'LMS로 돌아오면 기록의 LMS는 빠짐');
-  assert.deepStrictEqual(nextNavHistory(h, v('lms'), v('lms')), h, '같은 화면이면 그대로');
-  assert.deepStrictEqual(nextNavHistory(h, v('lms'), v('home')), [], '홈 탭으로 가면 비움');
+  h = nextNavHistory(h, v('home'), v('todo'));
+  h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
+  h = nextNavHistory(h, v('todo', 'lectures'), v('academics'));
+  assert.deepStrictEqual(h, [v('home'), v('todo'), v('todo', 'lectures')]);
+  h = nextNavHistory(h, v('academics'), v('todo'));
+  assert.deepStrictEqual(h, [v('home'), v('todo', 'lectures'), v('academics')], '할 일로 돌아오면 기록의 할 일은 빠짐');
+  assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('todo')), h, '같은 화면이면 그대로');
+  assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('home')), [], '홈 탭으로 가면 비움');
+
+  // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/ia-redesign.md 4.1)
+  const rt = resolveOpenTarget;
+  assert.deepStrictEqual(rt('todo:assignments', 'a1'), { view: { tab: 'todo', todoSub: 'assignments' }, item: 'assignment' });
+  assert.deepStrictEqual(rt('lms:assignments', 'a1'), rt('todo:assignments', 'a1'), '옛 이름 lms:assignments');
+  assert.deepStrictEqual(rt('lms:lectures', 'l1'), { view: { tab: 'todo', todoSub: 'lectures' } }, '강의는 상세를 열지 않음');
+  assert.deepStrictEqual(rt('todo:assignments'), { view: { tab: 'todo', todoSub: 'assignments' } }, 'itemId 없으면 목록만');
+  assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news' }, item: 'notice' });
+  assert.deepStrictEqual(rt('news:notices', 'n1'), rt('lms:notices', 'n1'));
+  assert.deepStrictEqual(rt('academics:schedule'), { view: { tab: 'academics' } }, '학사일정 (일정 화면은 4단계)');
+  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'academics' } });
+  assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'home' } }, '학교 공지 (화면은 4단계)');
+  assert.deepStrictEqual(rt('home', 'hp_274_1'), { view: { tab: 'home' } });
+  assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes' } });
+  assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
+  assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
+  assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
   const backNav = await import('../src/services/backNav.ts');
