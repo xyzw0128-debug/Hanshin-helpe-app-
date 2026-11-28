@@ -28,7 +28,7 @@ import { parseLectureDeadline } from './services/lmsScraper';
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { HomeView, HomeHeader, HomeNavigateTarget } from './components/HomeView';
 import { LmsView, LmsHeader, TODO_TABS, NEWS_TABS } from './components/LmsView';
-import { AcademicHeader, ACADEMIC_SECTIONS, hasAcademicData } from './components/AcademicHeader';
+import { AcademicHub, AcademicHubHeader } from './components/AcademicHub';
 import { ClassesHeader, CourseList, CourseDetail, CourseTab, CLASSES_SECTIONS, COURSE_TABS } from './components/ClassesView';
 import { SubpageLayout } from './components/SubpageLayout';
 import { ExitHint } from './components/ExitHint';
@@ -93,7 +93,7 @@ export const App: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [todoSub, setTodoSub] = useState<ViewState['todoSub']>('all');
-  const [academicSub, setAcademicSub] = useState<ViewState['academic']>('grades');
+  const [academicSub, setAcademicSub] = useState<ViewState['academic']>('hub');
   const [classesSub, setClassesSub] = useState<ViewState['classesSub']>('timetable');
   const [courseId, setCourseId] = useState<string | null>(null);
   // 과목 상세의 [할 일 | 공지]. 화면 기록에는 넣지 않고 과목을 새로 열 때마다 할 일부터
@@ -150,6 +150,7 @@ export const App: React.FC = () => {
   const pressTab = (tab: MainTab) => {
     if (tab !== viewRef.current.tab) return switchTab(tab);
     if (tab === 'classes' && viewRef.current.courseId) goTo({ courseId: null });
+    if (tab === 'academics' && viewRef.current.academic !== 'hub') goTo({ academic: 'hub' });
     contentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -363,6 +364,23 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [config, performSync]);
 
+  // ---------- 학사 가리기 (docs/ia-redesign.md 6) ----------
+  // 설정(hideGrades, 기본 켬)이 켜져 있으면 학사 탭 전체를 가리고, 눈 아이콘으로 펼친 상태는 저장하지 않아
+  // 학사 탭을 떠나거나 앱을 벗어나면 다시 가린다
+  const [academicRevealed, setAcademicRevealed] = useState(false);
+  const canHideAcademic = config?.hideGrades !== false;
+  const academicHidden = canHideAcademic && !academicRevealed;
+  useEffect(() => {
+    if (activeTab !== 'academics') setAcademicRevealed(false);
+  }, [activeTab]);
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.hidden) setAcademicRevealed(false);
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    return () => document.removeEventListener('visibilitychange', onHidden);
+  }, []);
+
   // ---------- 학사 동기화 ----------
   const academicSyncFailedRef = useRef(false);
 
@@ -504,8 +522,8 @@ export const App: React.FC = () => {
     setLmsQuery(null);
     goHome();
     // 다음 로그인(다른 계정일 수 있음)이 이전 화면 상태·학사 동기화 실패 기록을 물려받지 않게
-    applyView({ tab: 'home', todoSub: 'all', academic: 'grades', classesSub: 'timetable', courseId: null });
-    viewRef.current = { tab: 'home', todoSub: 'all', academic: 'grades', classesSub: 'timetable', courseId: null };
+    applyView({ tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null });
+    viewRef.current = { tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null };
     academicSyncFailedRef.current = false;
     pendingOpenItemRef.current = null;
 
@@ -552,6 +570,11 @@ export const App: React.FC = () => {
       if (viewRef.current.tab === 'classes' && viewRef.current.courseId) {
         viewRef.current = { ...viewRef.current, courseId: null };
         setCourseId(null);
+        return true;
+      }
+      if (viewRef.current.tab === 'academics' && viewRef.current.academic !== 'hub') {
+        viewRef.current = { ...viewRef.current, academic: 'hub' };
+        setAcademicSub('hub');
         return true;
       }
       if (viewRef.current.tab !== 'home') {
@@ -643,7 +666,7 @@ export const App: React.FC = () => {
     onRefresh: () => performSync(),
   });
 
-  // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (할 일·수업·과목 상세·학사) ----------
+  // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (할 일·수업·과목 상세) ----------
   // 위쪽 하위 탭을 일일이 누르지 않아도 되게. 하단 탭은 넘기지 않음
   const pageRef = useRef<HTMLDivElement>(null);
   const swipe: { tabs: string[] | null; active: string; onChange: (id: string) => void } = !loggedIn
@@ -654,8 +677,6 @@ export const App: React.FC = () => {
     ? { tabs: COURSE_TABS.map(t => t.id), active: courseTab, onChange: id => setCourseTab(id as CourseTab) }
     : activeTab === 'classes'
     ? { tabs: CLASSES_SECTIONS.map(t => t.id), active: classesSub, onChange: id => goTo({ classesSub: id as ViewState['classesSub'] }) }
-    : activeTab === 'academics' && hasAcademicData(state.academicData)
-    ? { tabs: ACADEMIC_SECTIONS.map(t => t.id), active: academicSub, onChange: id => goTo({ academic: id as ViewState['academic'] }) }
     : { tabs: null, active: '', onChange: () => undefined };
   useSwipeTabs(contentRef, pageRef, swipe);
 
@@ -812,14 +833,15 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'academics' && (
-          <AcademicHeader
-            title="학사"
-            sections={ACADEMIC_SECTIONS}
+          <AcademicHubHeader
+            screen={academicSub}
+            onBack={() => goTo({ academic: 'hub' })}
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            section={academicSub}
-            onSectionChange={sec => sec !== 'timetable' && goTo({ academic: sec })}
+            hidden={academicHidden}
+            canHide={canHideAcademic}
+            onToggleHidden={() => setAcademicRevealed(r => !r)}
             onOpenSettings={openSettings}
           />
         )}
@@ -933,15 +955,27 @@ export const App: React.FC = () => {
           />
         )}
 
-        {((activeTab === 'classes' && classesSub === 'timetable') || activeTab === 'academics') && (
+        {activeTab === 'academics' && academicSub === 'hub' && (
+          <AcademicHub
+            academicData={state.academicData}
+            studentNo={profile.studentNo}
+            hidden={academicHidden}
+            isLoading={isAcademicSyncing}
+            onRefresh={handleSyncAcademic}
+            onOpen={screen => goTo({ academic: screen })}
+          />
+        )}
+
+        {((activeTab === 'classes' && classesSub === 'timetable') || (activeTab === 'academics' && academicSub !== 'hub')) && (
           <Suspense fallback={<div className="h-40 bg-zinc-200/60 dark:bg-zinc-800/60 rounded-2xl animate-pulse" />}>
           <AcademicView
             key={activeTab}
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            section={activeTab === 'classes' ? 'timetable' : academicSub}
-            hideGrades={config.hideGrades}
+            section={activeTab === 'classes' ? 'timetable' : (academicSub as 'grades' | 'graduation')}
+            hidden={activeTab === 'academics' && academicHidden}
+            onReveal={() => setAcademicRevealed(true)}
           />
           </Suspense>
         )}

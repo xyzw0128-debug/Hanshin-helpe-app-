@@ -4,8 +4,8 @@ export type MainTab = 'home' | 'todo' | 'news' | 'classes' | 'academics';
 export type TodoSub = 'all' | 'assignments' | 'lectures';
 /** 수업 탭의 하위 화면 */
 export type ClassesSub = 'timetable' | 'courses';
-/** 학사 탭의 하위 화면 (학사 허브는 3단계에서) */
-export type AcademicSub = 'grades' | 'graduation';
+/** 학사 탭의 화면: 허브(목록)와 하위 화면 */
+export type AcademicSub = 'hub' | 'grades' | 'graduation';
 
 /** 뒤로가기로 돌아갈 화면 (탭 + 탭 안의 하위 화면) */
 export interface ViewState {
@@ -72,11 +72,11 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   // 학교 공지·일정 화면은 4단계에서 생김 → 그때까지는 학교 공지는 홈(공지 카드), 일정은 학사 탭
   if (tab === 'news' && sub === 'school') return { view: { tab: 'home' } };
   if ((tab === 'news' && sub === 'schedule') || (tab === 'academics' && sub === 'schedule')) {
-    return { view: { tab: 'academics' } };
+    return { view: { tab: 'academics', academic: 'hub' } };
   }
   if (tab === 'classes') return { view: { tab: 'classes', classesSub: 'timetable', courseId: null } };
   if (tab === 'academics') {
-    return { view: sub === 'grades' || sub === 'graduation' ? { tab: 'academics', academic: sub } : { tab: 'academics' } };
+    return { view: { tab: 'academics', academic: sub === 'grades' || sub === 'graduation' ? sub : 'hub' } };
   }
   return null;
 }

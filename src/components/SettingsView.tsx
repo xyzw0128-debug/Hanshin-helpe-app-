@@ -335,8 +335,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
         <ToggleRow
-          title="성적 가리기"
-          description="성적 화면에서 눌러야 평점이 보이도록"
+          title="학사 정보 가리기"
+          description="학사 탭의 성적·졸업 진단을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
           checked={config.hideGrades !== false}
           onChange={v => onUpdate({ hideGrades: v })}
         />

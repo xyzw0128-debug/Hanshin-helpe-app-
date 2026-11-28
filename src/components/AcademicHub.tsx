@@ -1,0 +1,254 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Eye, EyeOff, RefreshCw, Settings } from 'lucide-react';
+import { AcademicData } from '../types';
+import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
+import { checkAcademicWarnings, findRetakeCandidates } from '../utils/gradeChecks';
+import { buildStudentContext, reviewGraduation } from '../utils/graduationCheck';
+import type { AcademicSub } from '../utils/navHistory';
+
+/** 학사 정보를 불러온 적이 있는지 (성적이나 시간표 중 하나라도) */
+export const hasAcademicData = (academicData?: AcademicData): boolean =>
+  !!academicData && (!!academicData.gradeSummary || (academicData.timetable || []).length > 0);
+
+/** 학사 하위 화면 이름 (허브 목록 순서). 4단계에서 학업 점검·다전공·학적 등이 더해짐 */
+export const ACADEMIC_SCREENS: Array<{ id: Exclude<AcademicSub, 'hub'>; label: string }> = [
+  { id: 'grades', label: '성적' },
+  { id: 'graduation', label: '졸업 진단' },
+];
+
+/** 길게 누르면 잠깐 보여 주는 동안의 시간 */
+const PEEK_MS = 3000;
+
+/**
+ * 가려진 값: hidden이면 •••, 길게 누르면 그 값만 3초 보여 줌 (docs/ia-redesign.md 6)
+ */
+export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = ({ hidden, children }) => {
+  const [peek, setPeek] = useState(false);
+  const pressTimer = useRef<ReturnType<typeof setTimeout>>();
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(
+    () => () => {
+      clearTimeout(pressTimer.current);
+      clearTimeout(peekTimer.current);
+    },
+    []
+  );
+  useEffect(() => {
+    if (!hidden) setPeek(false);
+  }, [hidden]);
+  // 길게 눌러 보여 준 직후의 클릭은 바깥 줄(화면 이동 버튼)로 넘기지 않음
+  const longPressed = useRef(false);
+  if (!hidden) return <>{children}</>;
+  const start = () => {
+    longPressed.current = false;
+    clearTimeout(pressTimer.current);
+    pressTimer.current = setTimeout(() => {
+      longPressed.current = true;
+      setPeek(true);
+      clearTimeout(peekTimer.current);
+      peekTimer.current = setTimeout(() => setPeek(false), PEEK_MS);
+    }, 450);
+  };
+  const cancel = () => clearTimeout(pressTimer.current);
+  return (
+    <span
+      aria-label={peek ? undefined : '가려진 값, 길게 눌러 보기'}
+      onPointerDown={start}
+      onPointerUp={cancel}
+      onPointerLeave={cancel}
+      onPointerCancel={cancel}
+      onClick={e => {
+        if (longPressed.current) {
+          e.stopPropagation();
+          e.preventDefault();
+          longPressed.current = false;
+        }
+      }}
+      onContextMenu={e => e.preventDefault()}
+      className={peek ? undefined : 'select-none tracking-widest text-zinc-400'}
+    >
+      {peek ? children : '•••'}
+    </span>
+  );
+};
+
+/** 학사 상단 바: 허브면 제목·기준 시각, 하위 화면이면 ‹ 화면 이름. 새로고침 · 가리기(눈) · 설정 */
+export const AcademicHubHeader: React.FC<{
+  screen: AcademicSub;
+  onBack: () => void;
+  academicData?: AcademicData;
+  isLoading: boolean;
+  onRefresh: () => void;
+  hidden: boolean;
+  /** 가리기 설정이 꺼져 있으면 눈 아이콘 없음 */
+  canHide: boolean;
+  onToggleHidden: () => void;
+  onOpenSettings: () => void;
+}> = ({ screen, onBack, academicData, isLoading, onRefresh, hidden, canHide, onToggleHidden, onOpenSettings }) => {
+  const label = ACADEMIC_SCREENS.find(s => s.id === screen)?.label;
+  const buttons = (
+    <>
+      {canHide && (
+        <HeaderIconButton label={hidden ? '학사 정보 보기' : '학사 정보 가리기'} onClick={onToggleHidden} active={!hidden}>
+          {hidden ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+        </HeaderIconButton>
+      )}
+      <HeaderIconButton label="학사 새로고침" onClick={onRefresh} disabled={isLoading}>
+        <RefreshCw className={`w-5 h-5 ${isLoading ? 'animate-spin' : ''}`} />
+      </HeaderIconButton>
+      <HeaderIconButton label="설정" onClick={onOpenSettings}>
+        <Settings className="w-5 h-5" />
+      </HeaderIconButton>
+    </>
+  );
+  if (screen !== 'hub' && label) {
+    return (
+      <div className="flex items-center gap-1 min-h-[60px] py-2 -ml-2">
+        <button onClick={onBack} aria-label="학사 목록으로" className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300">
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <h1 className="flex-1 min-w-0 text-base font-black text-zinc-900 dark:text-white tracking-tight truncate">{label}</h1>
+        <div className="flex items-center -mr-1.5">{buttons}</div>
+      </div>
+    );
+  }
+  return (
+    <HeaderTitleRow
+      title="학사"
+      subtitle={hasAcademicData(academicData) ? `학사 정보 ${academicData.lastUpdated || '-'} 기준` : undefined}
+    >
+      {buttons}
+    </HeaderTitleRow>
+  );
+};
+
+interface CheckLine {
+  text: React.ReactNode;
+  to: Exclude<AcademicSub, 'hub'>;
+  danger?: boolean;
+}
+
+/** 학사 허브: 점검 요약 카드(해당될 때만) + 하위 화면 목록(한 줄 요약값) */
+export const AcademicHub: React.FC<{
+  academicData?: AcademicData;
+  studentNo?: string;
+  hidden: boolean;
+  isLoading: boolean;
+  onRefresh: () => void;
+  onOpen: (screen: Exclude<AcademicSub, 'hub'>) => void;
+}> = ({ academicData, studentNo, hidden, isLoading, onRefresh, onOpen }) => {
+  const grades = academicData?.gradeSummary;
+  const record = academicData?.studentRecord;
+
+  const { lines, summary } = useMemo(() => {
+    const lines: CheckLine[] = [];
+    const warn = checkAcademicWarnings(grades);
+    if (warn.consecutive > 0) {
+      // 학사경고 여부도 민감 정보라 가리기 중에는 내용과 빨간색을 감춤
+      lines.push({
+        to: 'grades',
+        danger: !hidden,
+        text: (
+          <>
+            학사경고{' '}
+            <Masked hidden={hidden}>
+              {warn.dismissalRisk ? '받음 · 다음 학기에 또 받으면 제적' : `받음 (연속 ${warn.consecutive}회)`}
+            </Masked>
+          </>
+        ),
+      });
+    }
+    const retake = findRetakeCandidates(grades);
+    if (retake.length > 0) lines.push({ to: 'grades', text: <>재수강 가능 <Masked hidden={hidden}>{retake.length}</Masked>과목</> });
+    const review = reviewGraduation(academicData?.graduation, grades, record, buildStudentContext(studentNo, record));
+    const total = review?.credits.find(c => c.key === 'total');
+    if (review && total && (total.remaining > 0 || review.missingCourses.length > 0)) {
+      lines.push({
+        to: 'graduation',
+        text: (
+          <>
+            졸업까지 <Masked hidden={hidden}>{total.remaining}</Masked>학점
+            {review.missingCourses.length > 0 && (
+              <>
+                , 필수 <Masked hidden={hidden}>{review.missingCourses.length}</Masked>개
+              </>
+            )}
+          </>
+        ),
+      });
+    }
+    const summary: Record<string, React.ReactNode> = {
+      grades: grades ? (
+        <>
+          누적 평점 <Masked hidden={hidden}>{grades.totalGpa.toFixed(2)}</Masked>
+        </>
+      ) : null,
+      graduation: academicData?.graduation ? (
+        <>
+          달성률 <Masked hidden={hidden}>{academicData.graduation.completionPercent}%</Masked>
+        </>
+      ) : null,
+    };
+    return { lines, summary };
+  }, [academicData, grades, record, studentNo, hidden]);
+
+  if (!hasAcademicData(academicData)) {
+    return (
+      <div className="p-6 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl text-center shadow-sm space-y-3.5">
+        <div>
+          <h3 className="text-sm font-black text-zinc-900 dark:text-white">학사 정보</h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+            종합정보시스템에서 성적·졸업 진단을 불러옵니다. 처음에는 몇 초 걸려요.
+          </p>
+        </div>
+        <button
+          onClick={onRefresh}
+          disabled={isLoading}
+          className="w-full py-3.5 bg-hs-700 text-white font-bold text-xs rounded-2xl disabled:opacity-50 flex items-center justify-center gap-2"
+        >
+          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+          {isLoading ? '처음 불러오는 중이에요 (몇 초 걸려요)' : '학사 정보 불러오기'}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3.5">
+      {lines.length > 0 && (
+        <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-2xl space-y-1">
+          <div className="flex items-center gap-1.5 text-xs font-black text-amber-900 dark:text-amber-200 mb-1">
+            <AlertTriangle className="w-4 h-4" />
+            확인할 것
+          </div>
+          {lines.map((l, i) => (
+            <button
+              key={i}
+              onClick={() => onOpen(l.to)}
+              className={`w-full flex items-center justify-between gap-2 py-1.5 text-left text-xs font-bold ${
+                l.danger ? 'text-red-700 dark:text-red-400' : 'text-amber-900 dark:text-amber-100'
+              }`}
+            >
+              <span>{l.text}</span>
+              <ChevronRight className="w-4 h-4 flex-shrink-0 opacity-60" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
+        {ACADEMIC_SCREENS.map(s => (
+          <button
+            key={s.id}
+            onClick={() => onOpen(s.id)}
+            className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-zinc-50 dark:active:bg-zinc-800/60"
+          >
+            <span className="flex-1 text-sm font-bold text-zinc-900 dark:text-white">{s.label}</span>
+            {summary[s.id] && <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{summary[s.id]}</span>}
+            <ChevronRight className="w-4 h-4 text-zinc-400 flex-shrink-0" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

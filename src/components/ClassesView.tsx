@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, RotateCw, Settings } from 'lucide
 import { AcademicData, AppStateData, AssignmentItem, Course, NoticeItem } from '../types';
 import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
 import { EmptyBox, NoticeList, TodoList } from './LmsView';
-import { hasAcademicData } from './AcademicHeader';
+import { hasAcademicData } from './AcademicHub';
 import { isActiveAssignment, isActiveLecture } from '../utils/lmsItems';
 import { formatSyncTime } from '../utils/date';
 import { useNow } from '../hooks/useNow';
