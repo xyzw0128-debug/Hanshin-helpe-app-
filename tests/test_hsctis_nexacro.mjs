@@ -2215,10 +2215,10 @@ console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
     assert.ok(todo.materials.every(m => m.id.includes('_material_')));
   }
 
-  // 기본 순서: 오늘 수업 → 퀵허브 → 요약 → 마감 임박 (나머지는 꺼짐)
+  // 기본 순서 (docs/ia-redesign.md 3.1): 오늘 수업 → 요약 → 마감 임박 → 안 읽은 공지 → 학교 일정 → 퀵허브
   assert.deepStrictEqual(
     DEFAULT_HOME_CARDS.filter(c => c.enabled).map(c => c.id),
-    ['todayClasses', 'quickHub', 'summaryChips', 'deadlines']
+    ['todayClasses', 'summaryChips', 'deadlines', 'recentNotices', 'upcomingSchedule', 'quickHub']
   );
   // 저장된 순서 유지, 알 수 없는 카드 제거, 빠진 카드는 꺼진 채로 뒤에 추가
   const normalized = normalizeHomeCards([
@@ -2530,17 +2530,59 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(items.find(i => i.id === 'l1').deadlineMs, new Date(2026, 9, 8, 23, 59).getTime());
 
   // 화면 기록: 홈으로 가면 비움, 같은 화면은 한 번만, 이전 화면부터 거슬러 올라감
-  const { nextNavHistory } = await import('../src/utils/navHistory.ts');
-  const v = (tab, lmsSub = 'assignments', academic = 'timetable') => ({ tab, lmsSub, academic });
+  const { nextNavHistory, resolveOpenTarget } = await import('../src/utils/navHistory.ts');
+  const v = (tab, todoSub = 'assignments', academic = 'grades', classesSub = 'timetable', courseId = null, newsSub = 'notices') => ({ tab, todoSub, newsSub, academic, classesSub, courseId });
   let h = [];
-  h = nextNavHistory(h, v('home'), v('lms'));
-  h = nextNavHistory(h, v('lms'), v('lms', 'notices'));
-  h = nextNavHistory(h, v('lms', 'notices'), v('academics'));
-  assert.deepStrictEqual(h, [v('home'), v('lms'), v('lms', 'notices')]);
-  h = nextNavHistory(h, v('academics'), v('lms'));
-  assert.deepStrictEqual(h, [v('home'), v('lms', 'notices'), v('academics')], 'LMS로 돌아오면 기록의 LMS는 빠짐');
-  assert.deepStrictEqual(nextNavHistory(h, v('lms'), v('lms')), h, '같은 화면이면 그대로');
-  assert.deepStrictEqual(nextNavHistory(h, v('lms'), v('home')), [], '홈 탭으로 가면 비움');
+  h = nextNavHistory(h, v('home'), v('todo'));
+  h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
+  h = nextNavHistory(h, v('todo', 'lectures'), v('academics'));
+  assert.deepStrictEqual(h, [v('home'), v('todo'), v('todo', 'lectures')]);
+  h = nextNavHistory(h, v('academics'), v('todo'));
+  assert.deepStrictEqual(h, [v('home'), v('todo', 'lectures'), v('academics')], '할 일로 돌아오면 기록의 할 일은 빠짐');
+  assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('todo')), h, '같은 화면이면 그대로');
+  assert.deepStrictEqual(nextNavHistory(h, v('todo'), v('home')), [], '홈 탭으로 가면 비움');
+  // 수업 > 과목 → 과목 상세: 뒤로가기로 과목 목록에 돌아옴
+  const courses = v('classes', 'all', 'grades', 'courses');
+  const detail = v('classes', 'all', 'grades', 'courses', 'C1');
+  assert.deepStrictEqual(nextNavHistory([], courses, detail), [courses], '과목 상세 아래에 과목 목록');
+  // 다른 탭의 하위 상태가 달라도 같은 화면 (소식 → 할 일 하위 탭 바꿈 → 소식: 기록에 소식이 두 번 남지 않음)
+  h = nextNavHistory([], v('home'), v('news'));
+  h = nextNavHistory(h, v('news'), v('todo'));
+  h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
+  h = nextNavHistory(h, v('todo', 'lectures'), v('news', 'lectures'));
+  assert.deepStrictEqual(h.map(x => x.tab), ['home', 'todo', 'todo'], '소식은 한 번만');
+
+  // 탭 안에서 위로: 과목 상세를 닫은 뒤 뒤로가기가 그 상세를 다시 열지 않음
+  const { upNavHistory, parentView, restoreView } = await import('../src/utils/navHistory.ts');
+  const tt = v('classes', 'all', 'grades', 'timetable');
+  assert.deepStrictEqual(parentView(detail), courses);
+  assert.strictEqual(parentView(courses), null, '과목 목록은 수업 탭의 루트');
+  assert.deepStrictEqual(upNavHistory([v('home'), tt, courses], detail, courses), [v('home'), tt], '기록 끝의 과목 목록을 꺼냄');
+  assert.deepStrictEqual(upNavHistory([v('home')], detail, courses), [v('home')], '홈을 거쳐 왔으면 기록 그대로');
+  // 뒤로가기는 돌아갈 탭의 화면만 되돌리고 다른 탭이 기억하는 과목 상세는 유지
+  assert.deepStrictEqual(restoreView(v('news', 'all', 'grades', 'courses', 'C1'), v('todo', 'lectures')), v('todo', 'lectures', 'grades', 'courses', 'C1'));
+
+  // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/ia-redesign.md 4.1)
+  const rt = resolveOpenTarget;
+  assert.deepStrictEqual(rt('todo:assignments', 'a1'), { view: { tab: 'todo', todoSub: 'assignments' }, item: 'assignment' });
+  assert.deepStrictEqual(rt('lms:assignments', 'a1'), rt('todo:assignments', 'a1'), '옛 이름 lms:assignments');
+  assert.deepStrictEqual(rt('lms:lectures', 'l1'), { view: { tab: 'todo', todoSub: 'lectures' } }, '강의는 상세를 열지 않음');
+  assert.deepStrictEqual(rt('todo:assignments'), { view: { tab: 'todo', todoSub: 'assignments' } }, 'itemId 없으면 목록만');
+  assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news', newsSub: 'notices' }, item: 'notice' });
+  assert.deepStrictEqual(rt('news:notices', 'n1'), rt('lms:notices', 'n1'));
+  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'news', newsSub: 'schedule' }, item: 'schedule' }, '옛 학사일정 알림 → 소식 > 일정');
+  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'news', newsSub: 'schedule' } });
+  assert.deepStrictEqual(rt('academics:record'), { view: { tab: 'academics', academic: 'record' } });
+  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'hub' } }, '모르는 학사 화면은 허브');
+  assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'hub' } }, '하위 없으면 학사 허브');
+  assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'news', newsSub: 'school' }, item: 'school' });
+  assert.deepStrictEqual(rt('home', 'hp_274_1'), rt('news:school', 'hp_274_1'), '옛 홈페이지 새 글 알림(home + hp_*)');
+  assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes', classesSub: 'timetable', courseId: null } });
+  assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
+  assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
+  assert.deepStrictEqual(rt('todo'), { view: { tab: 'todo', todoSub: 'all' } }, '하위 없이 할 일 → 전체');
+  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'notices' } });
+  assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
   const backNav = await import('../src/services/backNav.ts');
@@ -2566,7 +2608,13 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(backNav.canGoBack(), false, '홈에서는 네이티브가 두 번 눌러 종료');
 
   // LMS 검색: 띄어 쓴 낱말이 모두 제목·과목명에 있으면 일치 (대소문자·띄어쓰기 무시)
-  const { matchesQuery } = await import('../src/components/LmsView.tsx');
+  const { matchesQuery, sortTodoRows } = await import('../src/components/LmsView.tsx');
+  // 할 일 정렬: 진행 중 마감 빠른 순 → 지난 항목 최근 순, 마감 없는 항목은 각 묶음 맨 아래
+  const row = (id, active, ms) => ({ id, active, ms });
+  assert.deepStrictEqual(
+    sortTodoRows([row('p1', false, 10), row('n1', true, Infinity), row('a2', true, 20), row('pn', false, Infinity), row('a1', true, 5), row('n2', true, NaN), row('p2', false, 30)]).map(r => r.id),
+    ['a1', 'a2', 'n1', 'n2', 'p2', 'p1', 'pn']
+  );
   const it = { title: 'Python 프로그래밍 과제 2', courseNm: '컴퓨터 개론' };
   assert.ok(matchesQuery(it, 'python 과제'));
   assert.ok(matchesQuery(it, '컴퓨터개론'), '과목명 띄어쓰기 무시');
@@ -2597,7 +2645,9 @@ console.log('\nTest 43: HSCTIS service calls skip /cs/init (fallback on error)..
     await HsctisScraperService.getAllAcademicData('202400001');
     assert.deepStrictEqual(log.filter(l => l.startsWith('init')), [], '정상 응답이면 /cs/init을 보내지 않음');
     assert.deepStrictEqual(log.filter(l => l.startsWith('post')).sort(),
-      ['post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005']);
+      // 성적·시간표·졸업·채플 + 학사 하위 화면용(신청 기간 /cs/main, 장학, 등록금 조회 기간, 학적, 휴학, 복학)
+      ['post:/cs/main', 'post:ue61_0261006', 'post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005',
+        'post:ur61_0261002', 'post:us99_0299001', 'post:us99_0299006', 'post:us99_0299008']);
 
     // 실패 코드: 해당 메뉴만 초기화하고 1회만 재시도
     log.length = 0;
@@ -2650,11 +2700,11 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
   try {
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
 
-    // 세션이 살아 있으면 강제 로그인 없이 조회 4건
+    // 세션이 살아 있으면 강제 로그인 없이 조회 10건 (성적·시간표·졸업진단·채플 + 학사 하위 화면용 6건)
     NexacroClient.postService = async () => { posts++; return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false], '세션 재사용: force 로그인 없음');
-    assert.strictEqual(posts, 4, '성적·시간표·졸업진단·채플');
+    assert.strictEqual(posts, 10, '성적·시간표·졸업진단·채플 + 부가 6건');
 
     // 첫 조회가 로그인 페이지(만료)면 강제 로그인 후 한 번만 재시도
     logins.length = 0; posts = 0;
@@ -2668,7 +2718,7 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
-    assert.strictEqual(posts, 8, '만료 4건 + 재시도 4건');
+    assert.strictEqual(posts, 14, '만료 4건(부가 조회는 보내지 않음) + 재시도 10건');
 
     // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
     logins.length = 0;
@@ -2820,12 +2870,12 @@ console.log('\nTest 46: Homepage schedule & board notices...');
     assert.strictEqual(calls.length, 0);
     assert.ok(!r2.changed);
 
-    // 3시간 뒤: 공지만 다시 (학사·장학 새 글은 알림 대상, 일반 게시판 새 글은 알리지 않음)
+    // 3시간 뒤: 공지만 다시. 새 글은 게시판 구분 없이 모두 돌려주고, 알릴지는 게시판별 설정(schoolBoardAlerts)으로 호출한 쪽이 거름
     boardRows = { '274': [row('338555', '새 학사 글'), row('338531', '분납 안내')], '275': [row('338000', '장학 안내')], '24': [row('999999', '일반 새 글')] };
     const r3 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 3 * 60 * 60 * 1000));
     assert.strictEqual(calls.length, 5);
     assert.ok(calls.every(c => c.includes('artclList')));
-    assert.deepStrictEqual(r3.newNotices.map(n => n.artclNo), ['338555']);
+    assert.deepStrictEqual(r3.newNotices.map(n => n.artclNo), ['999999', '338555']);
     assert.strictEqual(r3.data.lastSeenArtclNo['274'], 338555);
 
     // 게시판 요청이 모두 실패하면 이전 공지·시각 유지
@@ -2953,11 +3003,16 @@ console.log('\nTest 47: HSCTIS application periods...');
     const err2 = await HsctisScraperService.getApplicationPeriods().catch(e => e);
     assert.ok(err2 instanceof Error && !HsctisScraperService.isSessionError(err2));
 
-    // 학사 동기화에서는 아직 부르지 않음
+    // 학사 동기화에서 함께 부름 (화면 개편 4단계: 소식 > 일정, 학사 하위 화면). 실패해도 나머지 학사 데이터는 갱신
     const calls = [];
-    NexacroClient.postService = async (svc) => { calls.push(svc); return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
-    await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
-    assert.ok(!calls.includes('/cs/main'), '데이터 수집은 연결하지 않음');
+    NexacroClient.postService = async (svc) => {
+      calls.push(svc);
+      if (svc === '/cs/main') throw new Error('network');
+      return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    const synced = await HsctisScraperService.getAllAcademicData('202400001').catch(e => e);
+    assert.ok(calls.includes('/cs/main'), '학사 동기화에서 신청 기간도 조회');
+    assert.ok(!HsctisScraperService.isSessionError(synced), '신청 기간 실패는 세션 오류가 아님');
   } finally {
     NexacroClient.postService = origPost;
   }
@@ -2965,7 +3020,7 @@ console.log('\nTest 47: HSCTIS application periods...');
 }
 
 // -------------------------------------------------------------
-// Test 48: 등록금 납부 결과(1919)·장학 수혜 내역(2066) 요청·해석 — 앱 동기화에는 아직 연결 안 함
+// Test 48: 등록금 납부 결과(1919)·장학 수혜 내역(2066) 요청·해석 (학사 동기화에서 함께 조회)
 // -------------------------------------------------------------
 console.log('\nTest 48: Tuition payments & scholarships...');
 {
@@ -2989,7 +3044,16 @@ console.log('\nTest 48: Tuition payments & scholarships...');
         { REGI_YEAR: '2026', REGI_SMST_GBCD: '2', STD_NO: '202400001', STD_NM: '홍길동', SBJT_NM: '학과', SUM_TUTF: '3500000', SUM_SCHLSHIP_AMT: '0', PMNT_AMT: '3500000', PMNT_DT: '' },
       ] });
     };
-    const info = await HsctisScraperService.getTuitionPayments('202400001');
+    // 학번은 종합정보 로그인이 준 값이 먼저 → 앞 테스트에서 남은 값을 비우고 넘긴 값으로 확인
+    const { LmsAuthService } = await import('../src/services/lmsAuth.js');
+    const origStudentNo = HsctisAuthService.getStudentNo;
+    const origLmsNo = LmsAuthService.getUserNo;
+    HsctisAuthService.getStudentNo = () => '';
+    LmsAuthService.getUserNo = () => '';
+    const info = await HsctisScraperService.getTuitionPayments('202400001').finally(() => {
+      HsctisAuthService.getStudentNo = origStudentNo;
+      LmsAuthService.getUserNo = origLmsNo;
+    });
     assert.deepStrictEqual(sent.map(x => [x.svc, x.id, x.vars.SYSTEM_MENU_CD]), [
       ['ur61_0261002', 'select_dt', '1919'], ['ur61_0261002', 'select', '1919'],
     ]);
@@ -3042,11 +3106,24 @@ console.log('\nTest 48: Tuition payments & scholarships...');
     ]);
     assert.deepStrictEqual(HsctisScraperService.parseScholarshipData(ok({})), []);
 
-    // 학사 동기화에서는 아직 부르지 않음
+    // 학사 동기화에서 함께 부름 (화면 개편 4단계)
     const calls = [];
     NexacroClient.postService = async (svc) => { calls.push(svc); return ok({}); };
     await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
-    assert.ok(!calls.includes('ur61_0261002') && !calls.includes('ue61_0261006'), '데이터 수집은 연결하지 않음');
+    assert.ok(calls.includes('ur61_0261002') && calls.includes('ue61_0261006'), '등록금·장학도 학사 동기화에서 조회');
+
+    // 재시도 뒤에도 실패 코드면 빈 목록이 아니라 오류 → 저장할 때 이전 값 유지
+    const origInit = NexacroClient.initMenu;
+    NexacroClient.initMenu = async () => {};
+    NexacroClient.postService = async () => ({ parameters: {}, datasets: {}, errorCode: '-1', errorMsg: 'x' });
+    try {
+      const se = await HsctisScraperService.getScholarships().catch(e => e);
+      assert.ok(se instanceof Error && !HsctisScraperService.isSessionError(se), '장학 조회 실패는 오류');
+      const te = await HsctisScraperService.getTuitionPayments('202400001').catch(e => e);
+      assert.ok(te instanceof Error, '등록금 조회 기간 확인 실패도 오류 (조회 기간 아님으로 오인하지 않음)');
+    } finally {
+      NexacroClient.initMenu = origInit;
+    }
   } finally {
     NexacroClient.postService = origPost;
   }
@@ -3097,7 +3174,7 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
     let data;
     try { data = await HsctisScraperService.getAllAcademicData('202400001'); } finally { HsctisScraperService.getTimetable = origTt; }
     assert.deepStrictEqual(data.studentRecord, rec);
-    assert.ok(!calls.some(c => /^us99_/.test(c)), '학적·휴복학 조회는 학사 동기화에서 부르지 않음');
+    assert.ok(['us99_0299001', 'us99_0299006', 'us99_0299008'].every(c => calls.includes(c)), '학적·휴복학도 학사 동기화에서 조회 (4단계)');
 
     // 휴학 결과: SRCH_GBCD 02, 기준 학기 YYYY+S
     let sent = null;
@@ -3219,6 +3296,10 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
   // 서버 판정이 있으면 평점보다 우선
   const withServer = { ...summary, semesters: summary.semesters.map((s, i) => (i === 3 ? { ...s, academicWarning: false } : i === 2 ? { ...s, academicWarning: true } : s)) };
   assert.deepStrictEqual([gc.checkAcademicWarnings(withServer).consecutive, gc.checkAcademicWarnings(withServer).fromServer], [0, true]);
+  // 저장된 성적은 최신 학기 먼저(parseGradesData) → 순서를 뒤집어도 결과가 같아야 함
+  const newestFirst = { ...summary, semesters: [...summary.semesters].reverse() };
+  assert.deepStrictEqual(gc.findRetakeCandidates(newestFirst), rc, '최신 학기 먼저여도 재수강 같음');
+  assert.deepStrictEqual(gc.checkAcademicWarnings(newestFirst), w, '최신 학기 먼저여도 학사경고 같음');
   const two = { ...summary, semesters: summary.semesters.slice(0, 3) };
   assert.deepStrictEqual([gc.checkAcademicWarnings(two).consecutive, gc.checkAcademicWarnings(two).dismissalRisk], [2, true]);
 
@@ -3378,8 +3459,88 @@ console.log('\nTest 52: Academic rules by admission year...');
   console.log('  -> Test 52 Academic rules PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 53: 학교 일정 알림 — 카테고리 분류, 기본 모두 꺼짐, 일정별로 켜고 끄기 (화면 개편 5단계)
+// -------------------------------------------------------------
+console.log('\nTest 53: School schedule alerts by category...');
+{
+  const sch = await import('../src/utils/schedule.ts');
+  const c = sch.categorizeSchedule;
+  assert.strictEqual(c('2027-1학기 휴학 신청'), 'record');
+  assert.strictEqual(c('전공결과조회'), 'major', "'공결'(수업)에 걸리지 않음");
+  assert.strictEqual(c('복수전공 신청'), 'major');
+  assert.strictEqual(c('생활관비 납부'), 'dorm', '생활관이 등록금보다 먼저');
+  assert.strictEqual(c('국가장학금 2차 신청'), 'scholarship');
+  assert.strictEqual(c('1학기 등록금 납부'), 'tuition');
+  assert.strictEqual(c('수강신청'), 'class', "'수강신청'의 '등록'이 아님");
+  assert.strictEqual(c('성적 이의신청'), 'class');
+  assert.strictEqual(c('개교기념일'), 'other');
+
+  const day = 864e5;
+  const now = new Date(2026, 10, 28, 12).getTime();
+  const iso = d => { const x = new Date(now + d * day); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const homepage = { lastSeenArtclNo: {}, notices: {}, schedules: { 2026: [
+    { id: 'e1', title: '2027-1학기 휴학 신청', startDate: iso(-1), endDate: iso(3), rawDate: '' },
+    { id: 'e2', title: '중간고사', startDate: iso(5), endDate: iso(9), rawDate: '' },
+  ] } };
+  const periods = [{ id: 'p1', code: 'X', name: '복수전공 신청', group: '학부생서비스', target: 'IS', year: '2026', semester: '2', startDate: iso(-1), endDate: iso(4), menuCd: '', always: false, endDateFixed: false }];
+  const ids = prefs => sch.buildScheduleAlertReminders(homepage, periods, prefs, now).map(r => r.id);
+  assert.deepStrictEqual(ids({}), [], '기본은 모두 꺼짐');
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'] }), ['hp_schedule_e1']);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record', 'major'] }), ['hp_schedule_e1', 'hs_period_p1']);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'], scheduleAlertOverrides: { hp_schedule_e1: false } }), [], '일정별로 끈 값이 카테고리보다 우선');
+  assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_e2: true } }), ['hp_schedule_e2'], '후보가 아닌 일정(시험)도 직접 켜면 마감 알림');
+  const forced = sch.buildScheduleAlertReminders(homepage, periods, { scheduleAlertOverrides: { hp_schedule_e2: true } }, now)[0];
+  assert.strictEqual(forced.deadlineMs, new Date(now + 9 * day).setHours(18, 0, 0, 0), '종료일 18시');
+  assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_gone: true } }), [], '없는 일정은 무시');
+  // 상세 화면 토글: 후보가 아닌 일정(시험)은 카테고리를 켜도 꺼짐으로 보여야 실제 예약과 같음
+  const cand = sch.scheduleAlertCandidateIds(homepage, periods, now);
+  assert.ok(cand.has('hp_schedule_e1') && cand.has('hs_period_p1') && !cand.has('hp_schedule_e2'));
+  assert.strictEqual(sch.isScheduleAlertOn({ id: 'hp_schedule_e2', title: '중간고사' }, { scheduleAlertCategories: ['class'] }, cand.has('hp_schedule_e2')), false);
+  // 홈페이지 강의평가와 겹치는 종합정보 강의평가: 홈페이지 쪽이 후보로 알림 (양쪽 다 빠지지 않음)
+  const hp2 = { lastSeenArtclNo: {}, notices: {}, schedules: { 2026: [{ id: 'e3', title: '강의평가', startDate: iso(-1), endDate: iso(4), rawDate: '' }] } };
+  const p2 = [{ ...periods[0], id: 'p2', name: '강의평가(학부)' }];
+  assert.deepStrictEqual(sch.buildScheduleAlertReminders(hp2, p2, { scheduleAlertCategories: ['class'] }, now).map(r => r.id), ['hp_schedule_e3']);
+  assert.strictEqual(sch.periodItemId(p2[0], hp2.schedules[2026]), 'hp_schedule_e3', '열림 알림 id도 화면 항목 id');
+  const ap = await import('../src/utils/applicationPeriods.ts');
+  assert.ok(ap.isOpenAlertName('등록금 분납 신청') && ap.isOpenAlertName('1학기 등록금 납부'));
+  const late = new Date(now + 4 * day).setHours(19, 0, 0, 0);
+  assert.deepStrictEqual(ap.findNewlyOpenedPeriods(periods, [], late), [], '마감(18시) 뒤에는 열림 알림 안 함');
+  console.log('  -> Test 53 School schedule alerts PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 54: 홈 카드 — 졸업 학점 카드 정리, 다가오는 학교 일정 (화면 개편 7단계)
+// -------------------------------------------------------------
+console.log('\nTest 54: Home cards...');
+{
+  const hc = await import('../src/utils/homeCards.ts');
+  const saved = [{ id: 'deadlines', enabled: true }, { id: 'graduation', enabled: true }, { id: 'todayClasses', enabled: false }];
+  assert.strictEqual(hc.hadGraduationCard(saved), true);
+  assert.strictEqual(hc.hadGraduationCard([{ id: 'graduation', enabled: false }]), false, '꺼 둔 사용자는 안내 안 함');
+  const norm = hc.normalizeHomeCards(saved);
+  assert.ok(!norm.some(c => c.id === 'graduation'), '졸업 카드는 지움');
+  assert.deepStrictEqual(norm.slice(0, 2).map(c => c.id), ['deadlines', 'todayClasses'], '기존 순서 유지');
+  assert.strictEqual(norm.find(c => c.id === 'upcomingSchedule').enabled, false, '기존 사용자에게 새 카드는 꺼진 채 추가');
+  assert.strictEqual(hc.normalizeHomeCards(null).find(c => c.id === 'upcomingSchedule').enabled, true, '새 사용자는 켜짐');
+
+  const sch = await import('../src/utils/schedule.ts');
+  const now = new Date(2026, 10, 28, 12).getTime();
+  const it = (id, s, e, long = false) => ({ id, title: id, startDate: s, endDate: e, source: 'homepage', deadlineMs: new Date(e + 'T18:00:00').getTime(), long });
+  const items = [
+    it('far', '2026-12-10', '2026-12-12'),
+    it('soon', '2026-12-02', '2026-12-04'),
+    it('ending', '2026-11-20', '2026-11-30'),
+    it('ongoingLong', '2026-11-01', '2026-12-20'),
+    it('always', '2026-11-25', '2026-11-29', true),
+    it('past', '2026-11-20', '2026-11-27'),
+  ];
+  assert.deepStrictEqual(sch.upcomingForHome(items, now).map(i => i.id), ['ending', 'soon']);
+  console.log('  -> Test 54 Home cards PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (52/52)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (54/54)');
 console.log('======================================================\n');
 
 

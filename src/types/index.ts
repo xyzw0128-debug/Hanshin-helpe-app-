@@ -71,7 +71,7 @@ export type HomeCardId =
   | 'summaryChips'
   | 'deadlines'
   | 'recentNotices'
-  | 'graduation'
+  | 'upcomingSchedule'
   | 'urgentNotice';
 
 export interface HomeCardSetting {
@@ -105,6 +105,9 @@ export interface UserConfig {
   hideGrades?: boolean; // 성적 화면 평점 가리기
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   homeCards?: HomeCardSetting[]; // 홈 카드 순서 및 표시 여부
+  schoolBoardAlerts?: string[]; // 새 글 알림을 켠 홈페이지 게시판 id (기본 없음 = 모두 꺼짐)
+  scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
+  scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
 }
 
 export interface GradeSubject {
@@ -327,6 +330,13 @@ export interface AcademicData {
   graduation: GraduationDiagnosis | null;
   chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
   studentRecord?: StudentRecord | null; // 종합정보에 새로 로그인했을 때만 갱신 (세션 재사용 시 이전 값 유지)
+  // 아래는 학사 하위 화면용 (화면 개편 4단계). 조회에 실패하면 undefined → 저장할 때 이전 값 유지
+  tuition?: TuitionInfo;
+  scholarships?: ScholarshipPayment[];
+  leaveRequests?: LeaveRequest[]; // 휴학·복학 신청 처리 상태 (이번 학기)
+  recordChanges?: RecordChange[];
+  majorRequests?: MajorRequest[];
+  applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
 }
 
 /** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */
@@ -374,5 +384,6 @@ export interface AppStateData {
   profile?: StudentProfile; // LMS 세션 정보(이름·학번·학과) 캐시
   academicData?: AcademicData;
   homepage?: HomepageData; // 홈페이지 학사일정·게시판 공지 (로그인 불필요)
+  notifiedPeriodIds?: string[]; // 열림 알림을 보낸(또는 처음 연결 때 이미 열려 있던) 신청 기간 id
 }
 

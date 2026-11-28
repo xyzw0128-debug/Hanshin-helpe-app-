@@ -227,8 +227,8 @@ public final class DeadlineReminders {
 
     /** 항목을 열 화면 (알림·위젯을 눌렀을 때): 온라인 강의는 강의 목록, 과제·퀴즈는 과제 목록, 학사일정은 학사 탭 */
     static String openTarget(Item it) {
-        if (KIND_SCHEDULE.equals(it.kind)) return "academics:schedule";
-        return KIND_LECTURE.equals(it.kind) ? "lms:lectures" : "lms:assignments";
+        if (KIND_SCHEDULE.equals(it.kind)) return "news:schedule";
+        return KIND_LECTURE.equals(it.kind) ? "todo:lectures" : "todo:assignments";
     }
 
     /** 다가오는 마감 (위젯용): 마감이 지나지 않은 항목을 마감 순으로 */
@@ -379,7 +379,7 @@ public final class DeadlineReminders {
     }
 
     /**
-     * 알림 하나를 띄움. 누르면 앱의 해당 화면(target: "lms:assignments" 등)과 항목(itemId)으로 이동
+     * 알림 하나를 띄움. 누르면 앱의 해당 화면(target: "todo:assignments" 등)과 항목(itemId)으로 이동
      */
     static void post(Context context, String channelId, String channelName, String channelDesc, int notifId,
                      String title, String body, String target, String itemId) {

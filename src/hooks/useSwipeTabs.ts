@@ -108,7 +108,8 @@ export function useSwipeTabs(
       busy = true;
       move(-dir * width, OUT_MS, 0);
       timer = setTimeout(() => {
-        flushSync(() => optionsRef.current.onChange(next));
+        // 빠지는 동안 다른 탭으로 옮겼으면 그 탭의 하위 탭 목록에 없는 값을 넣지 않음
+        if (optionsRef.current.tabs?.includes(next)) flushSync(() => optionsRef.current.onChange(next));
         move(dir * width * 0.35, 0, 0);
         void pageRef.current?.offsetWidth; // 시작 위치를 먼저 그린 뒤 들어오게
         move(0, IN_MS);

@@ -22,14 +22,19 @@ import { SUBJECT_PALETTE, MergedTimetableItem, mergeDayTimetable, parseClassMinu
 export { SUBJECT_PALETTE, mergeDayTimetable } from '../utils/timetable';
 export type { TimetablePaletteColor, MergedTimetableItem } from '../utils/timetable';
 
-export type AcademicSection = 'timetable' | 'graduation' | 'grades';
+import type { AcademicSub } from '../utils/navHistory';
+
+/** 이 화면이 그리는 것: 수업 > 시간표, 학사 하위 화면 */
+export type AcademicSection = 'timetable' | Exclude<AcademicSub, 'hub'>;
 
 interface AcademicViewProps {
   academicData?: AcademicData;
   isLoading: boolean;
   onRefresh: () => void;
   section: AcademicSection;
-  hideGrades?: boolean; // 성적 화면 평점 가리기 (눌러야 표시)
+  /** 학사 탭 가리기 중 (성적·졸업 진단은 내용 대신 안내를 보여 줌, 펼치기는 App이 관리) */
+  hidden?: boolean;
+  onReveal?: () => void;
 }
 
 export const AcademicView: React.FC<AcademicViewProps> = ({
@@ -37,23 +42,12 @@ export const AcademicView: React.FC<AcademicViewProps> = ({
   isLoading,
   onRefresh,
   section,
-  hideGrades,
+  hidden,
+  onReveal,
 }) => {
-  // 하위 탭(시간표·졸업 학점·성적)과 새로고침 버튼은 상단 바(AcademicHeader)에 있음
+  // 화면 이름과 새로고침·가리기 버튼은 상단 바(ClassesHeader, AcademicHubHeader)에 있음
   const activeSection = section;
-  const [gradesRevealed, setGradesRevealed] = useState(false);
-  const gradesHidden = hideGrades !== false && !gradesRevealed;
-  // 펼친 성적은 성적 탭을 떠나거나(다른 하위 탭) 앱을 벗어나면 다시 가림
-  useEffect(() => {
-    if (section !== 'grades') setGradesRevealed(false);
-  }, [section]);
-  useEffect(() => {
-    const onHidden = () => {
-      if (document.hidden) setGradesRevealed(false);
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    return () => document.removeEventListener('visibilitychange', onHidden);
-  }, []);
+  const gradesHidden = !!hidden && activeSection !== 'timetable';
   const [timetableViewMode, setTimetableViewMode] = useState<'grid' | 'daily'>('grid');
   const [expandedSemester, setExpandedSemester] = useState<string | null>(() => {
     return academicData?.gradeSummary?.semesters[0]
@@ -166,7 +160,7 @@ export const AcademicView: React.FC<AcademicViewProps> = ({
     [mergedTimetableByDay, selectedDay]
   );
 
-  if (!academicData || (!gradeSummary && timetable.length === 0)) {
+  if (!academicData || (!gradeSummary && !graduation && timetable.length === 0)) {
     return (
       <div className="space-y-4 pb-6">
         <div className="p-6 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl text-center shadow-sm space-y-3.5">
@@ -194,15 +188,15 @@ export const AcademicView: React.FC<AcademicViewProps> = ({
 
   return (
     <div className="space-y-3.5 pb-6">
-      {/* 성적 가리기: 눌러야 평점 표시 */}
-      {activeSection === 'grades' && gradesHidden && (
+      {/* 학사 가리기: 눌러야(또는 위 눈 아이콘) 성적·졸업 진단 표시 */}
+      {gradesHidden && (
         <button
-          onClick={() => setGradesRevealed(true)}
+          onClick={onReveal}
           className="w-full p-8 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm text-center space-y-1"
         >
           <EyeOff className="w-6 h-6 mx-auto text-zinc-400" />
-          <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">성적이 가려져 있습니다</p>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">눌러서 보기 · 설정에서 끌 수 있습니다</p>
+          <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">학사 정보가 가려져 있습니다</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">눌러서 보기 · 학사 탭을 떠나면 다시 가려요 · 설정에서 끌 수 있습니다</p>
         </button>
       )}
 
@@ -613,7 +607,7 @@ export const AcademicView: React.FC<AcademicViewProps> = ({
       )}
 
       {/* [3. 졸업사정 진단 섹션] */}
-      {activeSection === 'graduation' && (
+      {activeSection === 'graduation' && !gradesHidden && (
         <div className="space-y-3.5">
           {graduation ? (
             <>

@@ -10,13 +10,16 @@ import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
  */
 export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
 
-/** 받아 오는 게시판: 학사 274, 장학 275, 일반 24, 행사 273, 취업 276 */
-export const HOMEPAGE_BOARDS: { id: string; name: string; alert: boolean }[] = [
-  { id: '274', name: '학사', alert: true },
-  { id: '275', name: '장학', alert: true },
-  { id: '24', name: '일반', alert: false },
-  { id: '273', name: '행사', alert: false },
-  { id: '276', name: '취업', alert: false },
+/**
+ * 받아 오는 게시판 (소식 > 학교 공지 칩 순서): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
+ * 새 글 알림은 학생이 게시판별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐 — docs/ia-redesign.md 결정 5)
+ */
+export const HOMEPAGE_BOARDS: { id: string; name: string }[] = [
+  { id: '24', name: '일반' },
+  { id: '273', name: '행사' },
+  { id: '274', name: '학사' },
+  { id: '275', name: '장학' },
+  { id: '276', name: '취업' },
 ];
 
 export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -149,7 +152,7 @@ export async function fetchBoard(boardId: string): Promise<HomepageNotice[]> {
 
 export interface HomepageSyncResult {
   data: HomepageData;
-  /** 알림 대상 게시판(학사·장학)의 새 글 */
+  /** 모든 게시판의 새 글 (알릴지는 호출한 쪽이 게시판별 설정으로 고름) */
   newNotices: HomepageNotice[];
   changed: boolean;
 }
@@ -217,7 +220,7 @@ export async function syncHomepage(
           if (list.length === 0) return; // 페이지 구조가 바뀌었거나 빈 응답 → 기존 데이터 유지
           ok = true;
           const lastSeen = base.lastSeenArtclNo[board.id];
-          if (board.alert) newNotices.push(...findNewNotices(list, lastSeen));
+          newNotices.push(...findNewNotices(list, lastSeen));
           const maxNo = Math.max(...list.map(n => Number(n.artclNo) || 0));
           base.lastSeenArtclNo[board.id] = Math.max(lastSeen || 0, maxNo);
           base.notices[board.id] = list;
@@ -245,7 +248,8 @@ export async function syncHomepage(
  * 마감 알림을 거는 학사일정: 학생이 무언가 해야 하는 신청·등록·납부·휴복학·정정 일정.
  * '기간'만으로 고르면 기말고사기간·성적입력기간(교수 일정)까지 들어가서 뺐다.
  */
-const DEADLINE_TITLE_RE = /신청|등록|납부|휴학|복학|정정/;
+// 종합정보 신청 기간 쪽(DEADLINE_NAME_RE)과 맞춤: 겹치는 일정은 홈페이지 쪽만 알리므로 여기서 빠지면 양쪽 다 빠짐
+const DEADLINE_TITLE_RE = /신청|등록|납부|휴학|복학|정정|이의|평가/;
 
 /** 학사일정 마감 시각: 시간 정보가 없어서 종료일 18:00으로 둔다 (알림: 전날 18:00, 당일 15:00) */
 export function scheduleDeadlineMs(e: AcademicEvent): number {

@@ -1,6 +1,8 @@
+import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { SCHEDULE_CATEGORIES } from '../utils/schedule';
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle } from 'lucide-react';
-import { UserConfig } from '../types';
+import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
+import { StudentProfile, UserConfig } from '../types';
 import { NotificationService, isValidDiscordWebhookUrl } from '../services/notifications';
 import { getBackgroundSyncStatus, BackgroundSyncStatus } from '../services/backgroundSync';
 import { isDebugBuild } from '../services/debugLog';
@@ -50,6 +52,10 @@ interface SettingsViewProps {
   /** 아이디·비밀번호 변경은 LMS 로그인 확인 후 저장 (성공 여부 반환) */
   onChangeAccount: (userId: string, userPw: string) => Promise<boolean>;
   onOpenHomeEdit: () => void;
+  /** 계정·앱 정보 (예전 전체메뉴에 있던 것) */
+  profile: StudentProfile;
+  onOpenAppInfo: () => void;
+  onLogout: () => void;
 }
 
 const sectionClass =
@@ -106,7 +112,15 @@ const SecretInput: React.FC<{ value: string; onChange: (v: string) => void; plac
   );
 };
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, onChangeAccount, onOpenHomeEdit }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  config,
+  onUpdate,
+  onChangeAccount,
+  onOpenHomeEdit,
+  profile,
+  onOpenAppInfo,
+  onLogout,
+}) => {
   const release = isReleaseBuild();
   const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const refreshBgStatus = () => getBackgroundSyncStatus().then(setBgStatus);
@@ -200,18 +214,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, on
         />
         <ToggleRow
           title="마감 하루 전 알림"
-          description="미제출 과제·퀴즈, 미수강 온라인 강의 마감 24시간 전"
+          description="미제출 과제·퀴즈, 미수강 온라인 강의 마감 24시간 전 (켠 학교 일정의 마감 전날 알림도)"
           checked={config.ddayReminderEnabled !== false}
           onChange={v => onUpdate({ ddayReminderEnabled: v })}
           disabled={!pushOn}
         />
         <ToggleRow
           title="마감 3시간 전 알림"
-          description="화면이 꺼져 있어도 울려요"
+          description="화면이 꺼져 있어도 울려요 (켠 학교 일정은 마감 당일 알림)"
           checked={config.threeHourReminderEnabled !== false}
           onChange={v => onUpdate({ threeHourReminderEnabled: v })}
           disabled={!pushOn}
         />
+        {/* 학교 일정(학사일정·신청 기간) 열림·마감 알림: 카테고리별, 기본 모두 꺼짐. 일정 상세에서 하나씩도 켜고 끔 */}
+        {SCHEDULE_CATEGORIES.map(c => {
+          const on = (config.scheduleAlertCategories || []).includes(c.id);
+          return (
+            <ToggleRow
+              key={c.id}
+              title={`학교 일정: ${c.label}`}
+              description={`${c.example} 신청 기간이 열릴 때와 마감 전`}
+              checked={on}
+              onChange={v =>
+                onUpdate({
+                  scheduleAlertCategories: v
+                    ? [...(config.scheduleAlertCategories || []), c.id]
+                    : (config.scheduleAlertCategories || []).filter(id => id !== c.id),
+                })
+              }
+              disabled={!pushOn}
+            />
+          );
+        })}
+        {/* 학교 게시판 새 글: 게시판별, 기본 모두 꺼짐 (소식 > 학교 공지의 종과 같은 설정). 앱이 열려 동기화할 때 확인 */}
+        {HOMEPAGE_BOARDS.map(b => {
+          const on = (config.schoolBoardAlerts || []).includes(b.id);
+          return (
+            <ToggleRow
+              key={b.id}
+              title={`학교 ${b.name} 게시판 새 글`}
+              description="홈페이지 게시판. 앱을 열어 동기화할 때 확인해요"
+              checked={on}
+              onChange={v =>
+                onUpdate({
+                  schoolBoardAlerts: v
+                    ? [...(config.schoolBoardAlerts || []), b.id]
+                    : (config.schoolBoardAlerts || []).filter(id => id !== b.id),
+                })
+              }
+              disabled={!pushOn}
+            />
+          );
+        })}
       </div>
 
       <SectionTitle>백그라운드 동기화</SectionTitle>
@@ -323,8 +377,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, on
           </div>
         </div>
         <ToggleRow
-          title="성적 가리기"
-          description="성적 화면에서 눌러야 평점이 보이도록"
+          title="학사 정보 가리기"
+          description="학사 탭의 성적·학적·등록금 등을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
           checked={config.hideGrades !== false}
           onChange={v => onUpdate({ hideGrades: v })}
         />
@@ -432,6 +486,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdate, on
       </div>
         </>
       )}
+
+      <SectionTitle>계정·앱</SectionTitle>
+      <div className={sectionClass}>
+        <div className="px-4 py-3">
+          <div className="text-sm font-bold text-zinc-800 dark:text-zinc-100">{profile.name || '한신대학교 학생'}</div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            {[profile.dept, profile.gradeYear, profile.studentNo && `학번 ${profile.studentNo}`].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        <button onClick={onOpenAppInfo} className="w-full flex items-center justify-between px-4 py-3 text-left">
+          <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">앱 정보</span>
+          <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
+        </button>
+        <button
+          onClick={onLogout}
+          className="w-full flex items-center gap-1.5 px-4 py-3 text-left text-sm font-semibold text-red-600 dark:text-red-400"
+        >
+          <LogOut className="w-4 h-4" />
+          로그아웃
+        </button>
+      </div>
     </div>
   );
 };

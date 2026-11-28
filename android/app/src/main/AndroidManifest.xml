@@ -23,7 +23,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- 앱 아이콘을 길게 누르면 나오는 바로가기: 전자출결, 마감 임박 -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
         </activity>
+
+        <!-- 런처 바로가기 처리 (화면 없음, 바로 끝남) -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,0 +1,147 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, ExternalLink, Search, X } from 'lucide-react';
+import { AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice } from '../types';
+import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { stripLectureProgress } from '../services/lmsScraper';
+import { matchesQuery } from './LmsView';
+import { mergeSchoolNotices } from './NewsViews';
+import type { ScheduleItem } from '../utils/schedule';
+import { formatRange } from './NewsViews';
+import { useBackHandler } from '../services/backNav';
+
+/**
+ * 통합 검색 (docs/ia-redesign.md 3.7): 과제·퀴즈 · 온라인 강의 · 과목 공지 · 학교 공지 · 일정을 종류별로 묶어 보여 줌.
+ * 성적·학적 같은 민감 정보는 검색하지 않는다 (6절)
+ */
+export const SearchOverlay: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  state: AppStateData;
+  schedule: ScheduleItem[];
+  onOpenAssignment: (a: AssignmentItem) => void;
+  onOpenLecture: (l: LectureItem) => void;
+  onOpenNotice: (n: NoticeItem) => void;
+  onOpenSchoolNotice: (n: HomepageNotice) => void;
+  onOpenSchedule: (s: ScheduleItem) => void;
+}> = ({ open, onClose, state, schedule, onOpenAssignment, onOpenLecture, onOpenNotice, onOpenSchoolNotice, onOpenSchedule }) => {
+  const [query, setQuery] = useState('');
+  useBackHandler(open, onClose);
+  // 닫으면 검색어도 비움 (다시 열 때 새로 찾기)
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
+  const q = query.trim();
+
+  const groups = useMemo(() => {
+    if (!q) return [];
+    const boardName = (id: string) => HOMEPAGE_BOARDS.find(b => b.id === id)?.name || '학교';
+    const LIMIT = 20;
+    return [
+      {
+        title: '과제·퀴즈',
+        rows: state.assignments
+          .filter(a => matchesQuery(a, q))
+          .slice(0, LIMIT + 1)
+          .map(a => ({ key: a.id, sub: a.courseNm, title: a.title, onClick: () => onOpenAssignment(a) })),
+      },
+      {
+        title: '온라인 강의',
+        rows: state.lectures
+          .filter(l => matchesQuery({ title: stripLectureProgress(l.title), courseNm: l.courseNm }, q))
+          .slice(0, LIMIT + 1)
+          .map(l => ({ key: l.id, sub: l.courseNm, title: stripLectureProgress(l.title), onClick: () => onOpenLecture(l) })),
+      },
+      {
+        title: '과목 공지',
+        rows: state.notices
+          .filter(n => matchesQuery(n, q))
+          .slice(0, LIMIT + 1)
+          .map(n => ({ key: n.id, sub: `${n.courseNm} · ${n.dateStr}`, title: n.title, onClick: () => onOpenNotice(n) })),
+      },
+      {
+        title: '학교 공지',
+        rows: mergeSchoolNotices(state.homepage, 'all')
+          .filter(n => matchesQuery({ title: n.title, courseNm: boardName(n.boardId) }, q))
+          .slice(0, LIMIT + 1)
+          .map(n => ({
+            key: `${n.boardId}_${n.artclNo}`,
+            sub: `${boardName(n.boardId)} · ${n.dateStr}`,
+            title: n.title,
+            external: true,
+            onClick: () => onOpenSchoolNotice(n),
+          })),
+      },
+      {
+        title: '일정',
+        rows: schedule
+          .filter(s => matchesQuery({ title: s.title, courseNm: '' }, q))
+          .sort((a, b) => b.endDate.localeCompare(a.endDate))
+          .slice(0, LIMIT + 1)
+          .map(s => ({ key: s.id, sub: formatRange(s), title: s.title, onClick: () => onOpenSchedule(s) })),
+      },
+    ]
+      .filter(g => g.rows.length > 0)
+      // LIMIT+1개를 받아 넘치면 'N+'로 표시 (더 좁혀 찾도록)
+      .map(g => ({ ...g, more: g.rows.length > LIMIT, rows: g.rows.slice(0, LIMIT) }));
+  }, [q, state.assignments, state.lectures, state.notices, state.homepage, schedule, onOpenAssignment, onOpenLecture, onOpenNotice, onOpenSchoolNotice, onOpenSchedule]);
+
+  if (!open) return null;
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex items-center gap-2 px-4 min-h-[60px] py-2 bg-white dark:bg-zinc-900 border-b border-zinc-200/80 dark:border-zinc-800">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            autoFocus
+            type="text"
+            enterKeyHint="search"
+            aria-label="통합 검색어"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="과제·강의·공지·일정 제목이나 과목명"
+            className="w-full bg-zinc-100 dark:bg-zinc-800 rounded-xl pl-9 pr-9 py-2.5 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-hs-400"
+          />
+          {query && (
+            <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400" aria-label="검색어 지우기">
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        <button onClick={onClose} className="px-1 py-2 text-xs font-bold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+          닫기
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-4">
+        {!q ? (
+          <p className="text-xs text-center text-zinc-500 pt-6">과제·퀴즈, 온라인 강의, 과목 공지, 학교 공지, 일정에서 찾아요.</p>
+        ) : groups.length === 0 ? (
+          <p className="text-xs text-center text-zinc-500 pt-6">검색 결과가 없어요.</p>
+        ) : (
+          groups.map(g => (
+            <div key={g.title} className="space-y-1.5">
+              <div className="px-1 text-xs font-black text-zinc-600 dark:text-zinc-300">
+                {g.title} {g.rows.length}
+                {g.more ? '+ (검색어를 더 자세히 적어 보세요)' : ''}
+              </div>
+              <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
+                {g.rows.map(r => (
+                  <button key={r.key} onClick={r.onClick} className="w-full px-4 py-3 text-left flex items-center gap-2 active:bg-zinc-50 dark:active:bg-zinc-800/60">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 truncate">{r.sub}</div>
+                      <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug break-keep">{r.title}</div>
+                    </div>
+                    {'external' in r && r.external ? (
+                      <ExternalLink className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-zinc-400 flex-shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};

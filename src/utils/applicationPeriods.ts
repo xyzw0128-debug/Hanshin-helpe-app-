@@ -5,9 +5,8 @@ import type { NexacroResult } from '../services/nexacroClient';
 /**
  * 종합정보 신청·조회 기간 (cs.main selectSchedule) 해석과 알림 판단.
  *
- * 아직 앱 동기화에는 연결하지 않음: 학생마다 해당 일정(생활관·복수전공·장학 등)이 달라서
- * 어떤 일정을 누구에게 알릴지 정한 뒤 연결한다. 연결할 때는
- *   - 조회: HsctisScraperService.getApplicationPeriods() (학사 새로 고침에 함께)
+ * 조회는 학사 새로 고침에 연결됨(화면 개편 4단계, 소식 > 일정에 표시). 알림은 학생마다 해당 일정
+ * (생활관·복수전공·장학 등)이 달라서 어떤 일정을 누구에게 알릴지 정한 뒤 연결한다. 연결할 때는
  *   - 마감 알림: buildPeriodReminderItems() → syncDeadlineReminders 목록에 합치기
  *   - 시작 알림: findNewlyOpenedPeriods() → 알린 id를 저장
  *
@@ -33,7 +32,10 @@ const EXCLUDED_NAME_RE = /^학부-|총괄표|CQI|입력|출력/;
 const DEADLINE_NAME_RE = /신청|이의|평가|납부/;
 const VIEW_ONLY_NAME_RE = /결과|조회/;
 /** 시작 알림: 신청이 열리거나 결과를 볼 수 있게 된 것 */
-const OPEN_NAME_RE = /신청|결과|조회|평가|합격/;
+const OPEN_NAME_RE = /신청|결과|조회|평가|합격|납부|이의/;
+
+/** 열림 알림을 카테고리 설정만으로 보내는 이름 (그 밖은 일정 상세에서 직접 켠 것만) */
+export const isOpenAlertName = (name: string) => OPEN_NAME_RE.test(name || '');
 
 const toIso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 
@@ -113,7 +115,7 @@ export function periodDeadlineMs(p: ApplicationPeriod): number {
   return parseLocal(p.endDate, 18);
 }
 
-const isShortPeriod = (p: ApplicationPeriod) => !p.always && periodDays(p) <= MAX_ALERT_PERIOD_DAYS;
+export const isShortPeriod = (p: ApplicationPeriod) => !p.always && periodDays(p) <= MAX_ALERT_PERIOD_DAYS;
 
 /** 글자 두 개씩 묶어 겹치는 비율 (공백·괄호·'기간' 같은 흔한 말은 빼고) */
 function similarity(a: string, b: string): number {
@@ -134,7 +136,12 @@ function similarity(a: string, b: string): number {
 
 /** 홈페이지 학사일정에 같은 날 끝나는 비슷한 일정이 있는지 (예: 성적이의신청(학부) ↔ 성적조회·이의신청 및 정정기간) */
 export function duplicatesHomepageEvent(p: ApplicationPeriod, events: AcademicEvent[]): boolean {
-  return events.some(e => e.endDate === p.endDate && similarity(p.name, e.title) >= 0.4);
+  return !!matchingHomepageEvent(p, events);
+}
+
+/** 겹치는 홈페이지 학사일정 (화면에는 그쪽 hp_schedule_ 항목만 보이므로 알림 id·개별 설정도 그쪽을 씀) */
+export function matchingHomepageEvent(p: ApplicationPeriod, events: AcademicEvent[]): AcademicEvent | undefined {
+  return events.find(e => e.endDate === p.endDate && similarity(p.name, e.title) >= 0.4);
 }
 
 /**
@@ -168,19 +175,22 @@ export function buildPeriodReminderItems(
 }
 
 /**
- * 시작 알림 대상: 오늘 열려 있는(시작일 ≤ 오늘 ≤ 종료일) 학부생 신청·결과조회 일정 중 아직 알리지 않은 것.
+ * 시작 알림 대상: 지금 열려 있는(시작일 ≤ 오늘, 마감 전) 학부생 신청·결과조회·납부 일정 중 아직 알리지 않은 것.
+ * anyName이면 이름과 관계없이 (일정 상세에서 직접 켠 것을 고르려고)
  * 처음 연결할 때 이미 열려 있던 일정이 한꺼번에 알려지지 않도록, 호출하는 쪽에서 첫 회에는 id만 저장할 것
  */
 export function findNewlyOpenedPeriods(
   periods: ApplicationPeriod[] | undefined,
   notifiedIds: Iterable<string>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  anyName = false
 ): ApplicationPeriod[] {
   const notified = new Set(notifiedIds);
   const seen = new Set<string>();
   return filterStudentPeriods(periods || []).filter(p => {
-    if (!OPEN_NAME_RE.test(p.name) || !isShortPeriod(p) || notified.has(p.id)) return false;
-    if (parseLocal(p.startDate) > nowMs || parseLocal(p.endDate, 23, 59) < nowMs) return false;
+    if ((!anyName && !OPEN_NAME_RE.test(p.name)) || !isShortPeriod(p) || notified.has(p.id)) return false;
+    // 끝은 마감 시각(종료일 18:00)까지: 그 뒤엔 일정 상세가 '지난 일정'으로 보여 알림을 눌러도 할 게 없음
+    if (parseLocal(p.startDate) > nowMs || periodDeadlineMs(p) < nowMs) return false;
     const key = `${p.name}|${p.startDate}`;
     if (seen.has(key)) return false;
     seen.add(key);

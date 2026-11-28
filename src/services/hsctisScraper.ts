@@ -24,7 +24,7 @@ import {
 } from './nexacroClient';
 import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
-import { parseApplicationPeriods } from '../utils/applicationPeriods';
+import { parseApplicationPeriods, filterStudentPeriods } from '../utils/applicationPeriods';
 import { parseLeaveRequests, parseRecordChanges, parseMajorRequests } from '../utils/studentRecord';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
@@ -237,7 +237,9 @@ export class HsctisScraperService {
     serviceId: string,
     menuCd: string,
     transInfo: object[],
-    extraVars: Record<string, string>
+    extraVars: Record<string, string>,
+    /** 재시도 뒤에도 실패 코드면 빈 응답 대신 오류로 (학사 하위 화면용 조회: 실패를 빈 목록으로 저장하지 않게) */
+    throwOnFail = false
   ): Promise<NexacroResult> {
     const send = () =>
       NexacroClient.postService(serviceId, {
@@ -261,7 +263,9 @@ export class HsctisScraperService {
     console.warn(`Nexacro ${serviceId} 실패 코드 [${code}] → 메뉴 초기화 후 1회 재시도`);
     await NexacroClient.initMenu(menuCd, true);
     const retry = await send();
-    if (isSessionErrorCode(retry.errorCode || '0')) throw new HsctisSessionError();
+    const retryCode = retry.errorCode || '0';
+    if (isSessionErrorCode(retryCode)) throw new HsctisSessionError();
+    if (throwOnFail && !isOk(retryCode)) throw new Error(`${serviceId} 조회 실패 [${retryCode}]`);
     return retry;
   }
 
@@ -399,17 +403,20 @@ export class HsctisScraperService {
 
   /**
    * 등록금 납부 결과 (1919). 화면처럼 조회 기간(select_dt → DT_YN)을 먼저 확인하고, 기간이 아니면 조회하지 않는다.
-   * 아직 학사 동기화에서 부르지 않음.
+   * 학사 동기화(getAllAcademicData)에서 함께 부름.
    * 소속구분(ORGN_GBCD): 화면은 /cs/init의 WORK_ORGN_GBCD를 보내며 학부생은 '30'(2026-11-26 확인).
    * 빈 값을 보내면 오류 없이 0행이 오므로 반드시 넣어야 한다
    */
   public static async getTuitionPayments(userId?: string, orgnGbcd = ORGN_UNDERGRAD): Promise<TuitionInfo> {
-    const activeUser = userId || HsctisAuthService.getLoggedInUser();
+    // 성적·시간표처럼 숫자 학번 (포털 아이디가 학번과 다른 학생도 있음)
+    const loginUser = userId || HsctisAuthService.getLoggedInUser();
+    const studentNo = this.resolveStudentNo(userId) || loginUser;
     const dt = await this.callMenuService(
       'ur61_0261002',
       MENU_TUITION,
       [{ id: 'select_dt', recvDataset: 'ds_dtYn', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select_dt', fileOptions: null }],
-      {}
+      {},
+      true
     );
     const dtRow = Object.values(dt.datasets || {}).find(r => r.length > 0 && 'DT_YN' in r[0]);
     if (!dtRow || String(dtRow[0].DT_YN) !== '1') return { available: false, payments: [] };
@@ -419,12 +426,13 @@ export class HsctisScraperService {
       MENU_TUITION,
       [{ id: 'select', recvDataset: 'ds_pmnt', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select', fileOptions: null }],
       {
-        crypto_STD_NO: safeBtoa(activeUser),
+        crypto_STD_NO: safeBtoa(studentNo),
         crypto_SBJT_CD: safeBtoa('000001'),
         crypto_ORGN_GBCD: safeBtoa(orgnGbcd),
-        crypto_SYSTEM_ID: safeBtoa(activeUser),
+        crypto_SYSTEM_ID: safeBtoa(loginUser),
         crypto_AUTH_APPL_YN: safeBtoa('0'),
-      }
+      },
+      true
     );
     return { available: true, payments: this.parseTuitionData(result) };
   }
@@ -456,13 +464,14 @@ export class HsctisScraperService {
       .sort((a, b) => (b.year + b.semester).localeCompare(a.year + a.semester));
   }
 
-  /** 장학금 수혜 내역 (2066). 화면도 조건 없이 조회함(열: EFLN_YEAR, SMST_GBCD, EFLN_NM, TOTAL_PAYM_AMT, PAYM_DT …). 아직 학사 동기화에서 부르지 않음 */
+  /** 장학금 수혜 내역 (2066). 화면도 조건 없이 조회함(열: EFLN_YEAR, SMST_GBCD, EFLN_NM, TOTAL_PAYM_AMT, PAYM_DT …) */
   public static async getScholarships(): Promise<ScholarshipPayment[]> {
     const result = await this.callMenuService(
       'ue61_0261006',
       MENU_SCHOLARSHIP,
       [{ id: 'select', recvDataset: 'ds_eflnPaym', sqlId: 'kr.co.codefarm.svcm.ue.ue61_0261006.select', fileOptions: null }],
-      {}
+      {},
+      true
     );
     return this.parseScholarshipData(result);
   }
@@ -493,7 +502,7 @@ export class HsctisScraperService {
 
   /**
    * 휴학 신청 처리 상태 (1510 휴학결과조회). stndYear+stndSmst는 화면이 /cs/init 기준 학기를 쓰며 기본은 현재 학기.
-   * 아직 학사 동기화에서 부르지 않음
+   * 학사 동기화(getAllAcademicData)에서 함께 부름
    */
   public static async getLeaveRequests(year?: string, semester?: string): Promise<LeaveRequest[]> {
     const t = resolveCurrentTerm(year, semester);
@@ -501,26 +510,28 @@ export class HsctisScraperService {
       'us99_0299006',
       MENU_LEAVE_RESULT,
       [{ id: 'select', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299006.select', fileOptions: null }],
-      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) }
+      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) },
+      true
     );
     return parseLeaveRequests(result, 'leave');
   }
 
-  /** 복학 신청 처리 상태 (1523 복학결과조회 → 복학신청 서비스 us99_0299008의 selectSrchRqst). 아직 학사 동기화에서 부르지 않음 */
+  /** 복학 신청 처리 상태 (1523 복학결과조회 → 복학신청 서비스 us99_0299008의 selectSrchRqst) */
   public static async getReturnRequests(year?: string, semester?: string): Promise<LeaveRequest[]> {
     const t = resolveCurrentTerm(year, semester);
     const result = await this.callMenuService(
       'us99_0299008',
       MENU_RETURN_RESULT,
       [{ id: 'selectSrchRqst', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299008.selectSrchRqst', fileOptions: null }],
-      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') }
+      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') },
+      true
     );
     return parseLeaveRequests(result, 'return');
   }
 
   /**
    * 학적변동 이력·다전공 (1508 학적조회). 화면은 기본 정보(select: 주민번호·주소 포함)도 함께 받지만
-   * 여기서는 변동(selectChg)과 전공(selectMajr)만 요청한다. 아직 학사 동기화에서 부르지 않음
+   * 여기서는 변동(selectChg)과 전공(selectMajr)만 요청한다.
    */
   public static async getRecordChanges(): Promise<{ changes: RecordChange[]; majors: MajorRequest[] }> {
     const result = await this.callMenuService(
@@ -530,14 +541,15 @@ export class HsctisScraperService {
         { id: 'selectMajr', recvDataset: 'ds_stdMajr', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectMajr', fileOptions: null },
         { id: 'selectChg', recvDataset: 'ds_scrgChg', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectChg', fileOptions: null },
       ],
-      {}
+      {},
+      true
     );
     return { changes: parseRecordChanges(result), majors: parseMajorRequests(result) };
   }
 
   /**
    * 신청·조회 기간 전체 (메인 화면 cs.main의 selectSchedule, 약 390행·지난 학기 포함).
-   * 아직 학사 동기화에서 부르지 않음 — 연결 계획은 utils/applicationPeriods.ts 참고
+   * 학사 동기화에서 함께 부르고 학부생 대상만 걸러 저장. 알림 연결은 utils/applicationPeriods.ts 참고
    */
   public static async getApplicationPeriods(): Promise<ApplicationPeriod[]> {
     const transInfo = [
@@ -569,11 +581,35 @@ export class HsctisScraperService {
       this.getGraduationDiagnosis(activeUser),
       this.getChapelSeat(),
     ]);
-
-    // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
+    // 세션이 끊겼으면 부가 조회를 보내지 않고 바로 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
     for (const r of [gradesResult, timetableResult, graduationResult, chapelResult]) {
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
+    // 학사 하위 화면(학적·휴복학·다전공·등록금·장학·신청 기간)용. 부가 정보라 하나가 실패해도 나머지는 진행하고,
+    // 실패한 항목은 undefined로 돌려 저장할 때 이전 값을 유지한다 (App의 handleSyncAcademic)
+    const extras = await Promise.allSettled([
+      this.getTuitionPayments(activeUser),
+      this.getScholarships(),
+      this.getLeaveRequests(),
+      this.getReturnRequests(),
+      this.getRecordChanges(),
+      this.getApplicationPeriods(),
+    ]);
+
+    // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
+    for (const r of extras) {
+      if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
+    }
+    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods'];
+    extras.forEach((r, i) => {
+      if (r.status === 'rejected') debugLog('academic', `학사 부가 정보 조회 실패: ${extraNames[i]}`, { error: String(r.reason?.message || r.reason) });
+    });
+    const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
+    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR] = extras;
+    const leave = ok(leaveR as PromiseSettledResult<LeaveRequest[]>);
+    const ret = ok(returnR as PromiseSettledResult<LeaveRequest[]>);
+    const record = ok(recordR as PromiseSettledResult<{ changes: RecordChange[]; majors: MajorRequest[] }>);
+    const periods = ok(periodsR as PromiseSettledResult<ApplicationPeriod[]>);
 
     const gradeSummary = gradesResult.status === 'fulfilled' ? gradesResult.value : null;
     const timetable = timetableResult.status === 'fulfilled' ? timetableResult.value : [];
@@ -610,6 +646,13 @@ export class HsctisScraperService {
       chapel,
       // 로그인 응답에서 받은 학적 요약 (추가 요청 없음). 세션을 재사용했으면 null → 저장할 때 이전 값 유지
       studentRecord: HsctisAuthService.getStudentRecord(),
+      tuition: ok(tuitionR as PromiseSettledResult<TuitionInfo>),
+      scholarships: ok(scholarshipR as PromiseSettledResult<ScholarshipPayment[]>),
+      // 휴학·복학 둘 다 받았을 때만 바꿈 (한쪽만 실패해도 그쪽 이전 기록을 지우지 않게 통째로 이전 값 유지)
+      leaveRequests: leave && ret ? [...leave, ...ret] : undefined,
+      recordChanges: record?.changes,
+      majorRequests: record?.majors,
+      applicationPeriods: periods ? filterStudentPeriods(periods) : undefined,
     };
   }
 
