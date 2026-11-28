@@ -106,6 +106,8 @@ export interface UserConfig {
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   homeCards?: HomeCardSetting[]; // 홈 카드 순서 및 표시 여부
   schoolBoardAlerts?: string[]; // 새 글 알림을 켠 홈페이지 게시판 id (기본 없음 = 모두 꺼짐)
+  scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
+  scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
 }
 
 export interface GradeSubject {
@@ -382,5 +384,6 @@ export interface AppStateData {
   profile?: StudentProfile; // LMS 세션 정보(이름·학번·학과) 캐시
   academicData?: AcademicData;
   homepage?: HomepageData; // 홈페이지 학사일정·게시판 공지 (로그인 불필요)
+  notifiedPeriodIds?: string[]; // 열림 알림을 보낸(또는 처음 연결 때 이미 열려 있던) 신청 기간 id
 }
 

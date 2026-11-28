@@ -1,4 +1,5 @@
 import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { SCHEDULE_CATEGORIES } from '../utils/schedule';
 import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
 import { StudentProfile, UserConfig } from '../types';
@@ -225,6 +226,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onChange={v => onUpdate({ threeHourReminderEnabled: v })}
           disabled={!pushOn}
         />
+        {/* 학교 일정(학사일정·신청 기간) 열림·마감 알림: 카테고리별, 기본 모두 꺼짐. 일정 상세에서 하나씩도 켜고 끔 */}
+        {SCHEDULE_CATEGORIES.map(c => {
+          const on = (config.scheduleAlertCategories || []).includes(c.id);
+          return (
+            <ToggleRow
+              key={c.id}
+              title={`학교 일정: ${c.label}`}
+              description={`${c.example} 신청 기간이 열릴 때와 마감 전`}
+              checked={on}
+              onChange={v =>
+                onUpdate({
+                  scheduleAlertCategories: v
+                    ? [...(config.scheduleAlertCategories || []), c.id]
+                    : (config.scheduleAlertCategories || []).filter(id => id !== c.id),
+                })
+              }
+              disabled={!pushOn}
+            />
+          );
+        })}
         {/* 학교 게시판 새 글: 게시판별, 기본 모두 꺼짐 (소식 > 학교 공지의 종과 같은 설정). 앱이 열려 동기화할 때 확인 */}
         {HOMEPAGE_BOARDS.map(b => {
           const on = (config.schoolBoardAlerts || []).includes(b.id);

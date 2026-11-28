@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
-import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Course, TodoListResult, HomepageData } from '../types';
+import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Course, TodoListResult, HomepageData, ApplicationPeriod } from '../types';
 import { saveAppState } from '../services/storage';
 import { LmsAuthService, isCredentialsError } from '../services/lmsAuth';
 import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../services/lmsScraper';
@@ -12,7 +12,8 @@ import {
   saveLmsSession,
   syncNativeReminders,
 } from '../services/backgroundSync';
-import { buildReminderItems, buildScheduleReminderItems } from '../utils/lmsItems';
+import { buildReminderItems } from '../utils/lmsItems';
+import { buildScheduleAlertReminders } from '../utils/schedule';
 import { syncHomepage, HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -44,9 +45,11 @@ export async function syncDeadlineReminders(
   lectures: LectureItem[],
   cfg: UserConfig,
   checkedAt?: number,
-  homepage?: HomepageData
+  homepage?: HomepageData,
+  periods?: ApplicationPeriod[]
 ): Promise<void> {
-  const items = [...buildReminderItems(assignments, lectures), ...buildScheduleReminderItems(homepage)];
+  // 학교 일정 마감 알림은 켠 카테고리·직접 켠 일정만 (utils/schedule.ts, 기본 모두 꺼짐)
+  const items = [...buildReminderItems(assignments, lectures), ...buildScheduleAlertReminders(homepage, periods, cfg)];
   await syncNativeReminders(items, {
     enabled: cfg.pushNotificationsEnabled !== false,
     dayBefore: cfg.ddayReminderEnabled !== false,
@@ -127,7 +130,7 @@ export function useLmsSync(
         }
       }
       if (data.scheduleFetchedAt !== prevHp?.scheduleFetchedAt) {
-        await syncDeadlineReminders(assignments, lectures, cfg, undefined, data);
+        await syncDeadlineReminders(assignments, lectures, cfg, undefined, data, stateRef.current.academicData?.applicationPeriods);
       }
     },
     [setState]
@@ -514,7 +517,7 @@ export function useLmsSync(
         ...allNotices.map(n => n.id),
       ]);
       saveLmsSession();
-      syncDeadlineReminders(allAssignments, allLectures, activeCfg, Date.now(), updatedState.homepage).catch(e =>
+      syncDeadlineReminders(allAssignments, allLectures, activeCfg, Date.now(), updatedState.homepage, updatedState.academicData?.applicationPeriods).catch(e =>
         console.warn('Reminder sync failed', e)
       );
 

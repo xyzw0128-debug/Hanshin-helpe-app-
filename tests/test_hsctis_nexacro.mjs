@@ -3459,8 +3459,45 @@ console.log('\nTest 52: Academic rules by admission year...');
   console.log('  -> Test 52 Academic rules PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 53: 학교 일정 알림 — 카테고리 분류, 기본 모두 꺼짐, 일정별로 켜고 끄기 (화면 개편 5단계)
+// -------------------------------------------------------------
+console.log('\nTest 53: School schedule alerts by category...');
+{
+  const sch = await import('../src/utils/schedule.ts');
+  const c = sch.categorizeSchedule;
+  assert.strictEqual(c('2027-1학기 휴학 신청'), 'record');
+  assert.strictEqual(c('전공결과조회'), 'major', "'공결'(수업)에 걸리지 않음");
+  assert.strictEqual(c('복수전공 신청'), 'major');
+  assert.strictEqual(c('생활관비 납부'), 'dorm', '생활관이 등록금보다 먼저');
+  assert.strictEqual(c('국가장학금 2차 신청'), 'scholarship');
+  assert.strictEqual(c('1학기 등록금 납부'), 'tuition');
+  assert.strictEqual(c('수강신청'), 'class', "'수강신청'의 '등록'이 아님");
+  assert.strictEqual(c('성적 이의신청'), 'class');
+  assert.strictEqual(c('개교기념일'), 'other');
+
+  const day = 864e5;
+  const now = new Date(2026, 10, 28, 12).getTime();
+  const iso = d => { const x = new Date(now + d * day); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const homepage = { lastSeenArtclNo: {}, notices: {}, schedules: { 2026: [
+    { id: 'e1', title: '2027-1학기 휴학 신청', startDate: iso(-1), endDate: iso(3), rawDate: '' },
+    { id: 'e2', title: '중간고사', startDate: iso(5), endDate: iso(9), rawDate: '' },
+  ] } };
+  const periods = [{ id: 'p1', code: 'X', name: '복수전공 신청', group: '학부생서비스', target: 'IS', year: '2026', semester: '2', startDate: iso(-1), endDate: iso(4), menuCd: '', always: false, endDateFixed: false }];
+  const ids = prefs => sch.buildScheduleAlertReminders(homepage, periods, prefs, now).map(r => r.id);
+  assert.deepStrictEqual(ids({}), [], '기본은 모두 꺼짐');
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'] }), ['hp_schedule_e1']);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record', 'major'] }), ['hp_schedule_e1', 'hs_period_p1']);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'], scheduleAlertOverrides: { hp_schedule_e1: false } }), [], '일정별로 끈 값이 카테고리보다 우선');
+  assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_e2: true } }), ['hp_schedule_e2'], '후보가 아닌 일정(시험)도 직접 켜면 마감 알림');
+  const forced = sch.buildScheduleAlertReminders(homepage, periods, { scheduleAlertOverrides: { hp_schedule_e2: true } }, now)[0];
+  assert.strictEqual(forced.deadlineMs, new Date(now + 9 * day).setHours(18, 0, 0, 0), '종료일 18시');
+  assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_gone: true } }), [], '없는 일정은 무시');
+  console.log('  -> Test 53 School schedule alerts PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (52/52)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (53/53)');
 console.log('======================================================\n');
 
 

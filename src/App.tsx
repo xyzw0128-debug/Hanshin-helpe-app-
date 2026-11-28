@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, MonitorSmartphone, RotateCw, Download, X } from 'lucide-react';
-import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData } from './types';
+import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData, ApplicationPeriod } from './types';
+import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
+import { categorizeSchedule, isScheduleAlertOn, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
@@ -383,7 +386,9 @@ export const App: React.FC = () => {
       const hasAccount = !!(cfg.userId && cfg.userPw);
       // 저장된 목록으로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로)
       if (hasAccount) {
-        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage).catch(e => console.warn('Reminder sync failed', e));
+        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage, st.academicData?.applicationPeriods).catch(e =>
+          console.warn('Reminder sync failed', e)
+        );
       }
       // 알림 권한, 백그라운드 동기화 예약, 세션 쿠키 복원은 서로 독립이라 함께 처리 (시작 대기 시간 단축)
       // Capacitor가 앱 시작 시 지운 LMS 세션 쿠키를 복원 → 세션이 살아 있으면 SSO 재로그인 생략(PC 세션 보호)
@@ -475,6 +480,35 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', onHidden);
   }, []);
 
+  /**
+   * 새로 열린 신청 기간 알림 (학사 새로고침 때만 확인). 켠 카테고리·직접 켠 일정만, 여러 건이면 묶음.
+   * 처음 연결할 때(기록 없음)는 이미 열려 있던 것을 한꺼번에 알리지 않고 기록만 함. 돌려준 값을 저장
+   */
+  const notifyOpenedPeriods = (periods: ApplicationPeriod[] | undefined, notified: string[] | undefined): string[] | undefined => {
+    if (!periods) return notified;
+    const opened = findNewlyOpenedPeriods(periods, notified || []);
+    const cfg = configRef.current;
+    if (notified && cfg && cfg.pushNotificationsEnabled !== false) {
+      const toAlert = opened.filter(p => isScheduleAlertOn({ id: `hs_period_${p.id}`, title: p.name }, cfg));
+      if (toAlert.length === 1) {
+        const p = toAlert[0];
+        NotificationService.sendLocalNotification('🗓️ 신청 기간이 열렸어요', `${p.name} (${p.endDate.slice(5).replace('-', '.')}까지)`, `hs_period_open_${p.id}`, {
+          open: 'news:schedule',
+          itemId: `hs_period_${p.id}`,
+        });
+      } else if (toAlert.length > 1) {
+        NotificationService.sendLocalNotification(
+          `🗓️ 신청 기간 ${toAlert.length}개가 열렸어요`,
+          `${toAlert[0].name} 외 ${toAlert.length - 1}개`,
+          `hs_period_open_${toAlert.map(p => p.id).join('_')}`,
+          { open: 'news:schedule' }
+        );
+      }
+    }
+    // 오래된 기록은 뒤에서부터 300개만 (지난 학기 일정은 다시 열리지 않음)
+    return [...(notified || []), ...opened.map(p => p.id)].slice(-300);
+  };
+
   // ---------- 학사 동기화 ----------
   const academicSyncFailedRef = useRef(false);
 
@@ -515,10 +549,23 @@ export const App: React.FC = () => {
         majorRequests: fetched.majorRequests ?? prev?.majorRequests,
         applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
       };
-      const nextState = { ...stateRef.current, academicData };
+      const nextState: AppStateData = {
+        ...stateRef.current,
+        academicData,
+        notifiedPeriodIds: notifyOpenedPeriods(academicData.applicationPeriods, stateRef.current.notifiedPeriodIds),
+      };
       stateRef.current = nextState;
       setState(nextState);
       saveAppState(nextState);
+      // 신청 기간이 바뀌었을 수 있으니 학교 일정 마감 알림도 다시 예약
+      syncDeadlineReminders(
+        nextState.assignments,
+        nextState.lectures,
+        configRef.current || config,
+        undefined,
+        nextState.homepage,
+        academicData.applicationPeriods
+      ).catch(e => console.warn('Reminder sync failed', e));
       academicSyncFailedRef.current = false;
       debugLog('academic', '학사 동기화 완료', {
         semesters: academicData.gradeSummary?.semesters.length ?? 0,
@@ -578,8 +625,21 @@ export const App: React.FC = () => {
       if (changed('protectPcSession') && next.protectPcSession === false) {
         resumeSync();
       }
-      if (changed('ddayReminderEnabled') || changed('threeHourReminderEnabled') || changed('pushNotificationsEnabled')) {
-        syncDeadlineReminders(stateRef.current.assignments, stateRef.current.lectures, next, undefined, stateRef.current.homepage).catch(e =>
+      if (
+        changed('ddayReminderEnabled') ||
+        changed('threeHourReminderEnabled') ||
+        changed('pushNotificationsEnabled') ||
+        changed('scheduleAlertCategories') ||
+        changed('scheduleAlertOverrides')
+      ) {
+        syncDeadlineReminders(
+          stateRef.current.assignments,
+          stateRef.current.lectures,
+          next,
+          undefined,
+          stateRef.current.homepage,
+          stateRef.current.academicData?.applicationPeriods
+        ).catch(e =>
           console.warn('Reminder sync failed', e)
         );
       }
@@ -1254,7 +1314,25 @@ export const App: React.FC = () => {
 
       {/* 상세 바텀시트 */}
       <DetailBottomSheet assignment={selectedAssignment} notice={selectedNotice} onClose={closeSheet} />
-      <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)} />
+      <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)}>
+        {selectedSchedule && selectedSchedule.deadlineMs > nowMs && (
+          <div className="flex items-center gap-3 p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60">
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-bold text-zinc-800 dark:text-zinc-100">이 일정 알림</div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                {selectedSchedule.source === 'hsctis' ? '열릴 때(학사 새로고침 때 확인)와 ' : ''}마감 전날·당일.{' '}
+                {SCHEDULE_CATEGORIES.find(c => c.id === categorizeSchedule(selectedSchedule.title))?.label} 카테고리
+              </div>
+            </div>
+            <Toggle
+              label="이 일정 알림"
+              checked={isScheduleAlertOn(selectedSchedule, config)}
+              disabled={config.pushNotificationsEnabled === false}
+              onChange={v => updateConfig({ scheduleAlertOverrides: { ...(config.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } })}
+            />
+          </div>
+        )}
+      </ScheduleSheet>
 
       {/* 하단 탭 */}
       <div className="absolute bottom-0 inset-x-0 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur border-t border-zinc-200/80 dark:border-zinc-800 flex items-center justify-around px-2 z-20">

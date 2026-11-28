@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bell, BellOff, CalendarPlus, ChevronDown, ExternalLink, Pin, X } from 'lucide-react';
-import { AcademicEvent, ApplicationPeriod, HomepageData, HomepageNotice } from '../types';
-import { HOMEPAGE_BOARDS, scheduleDeadlineMs } from '../services/homepageScraper';
-import { duplicatesHomepageEvent, periodDays, periodDeadlineMs, MAX_ALERT_PERIOD_DAYS } from '../utils/applicationPeriods';
+import { HomepageData, HomepageNotice } from '../types';
+import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { useBackHandler } from '../services/backNav';
 import { useNow } from '../hooks/useNow';
@@ -104,80 +103,10 @@ export const SchoolNoticeList: React.FC<{
 
 // ---------- 소식 > 일정 (학사일정 + 종합정보 신청 기간) ----------
 
-export interface ScheduleItem {
-  /** 알림 itemId와 같은 체계: 학사일정 hp_schedule_<id>, 신청 기간 hs_period_<id> */
-  id: string;
-  title: string;
-  startDate: string; // YYYY-MM-DD
-  endDate: string;
-  source: 'homepage' | 'hsctis';
-  /** 마감 시각(종료일 18:00, 시간 정보가 없어서) */
-  deadlineMs: number;
-  /** 60일 넘게 열려 있거나 상시인 기간 → 목록에서 접어 둠 */
-  long: boolean;
-  rawDate?: string;
-}
-
-const todayIso = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
-/** 학사일정과 신청 기간을 한 목록으로. 홈페이지 일정과 겹치는 신청 기간은 뺌 */
-export function buildScheduleItems(homepage: HomepageData | undefined, periods: ApplicationPeriod[] | undefined): ScheduleItem[] {
-  const events: AcademicEvent[] = [];
-  const seen = new Set<string>();
-  for (const list of Object.values(homepage?.schedules || {})) {
-    for (const e of list) {
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      events.push(e);
-    }
-  }
-  const items: ScheduleItem[] = events.filter(e => /^\d{4}-\d{2}-\d{2}$/.test(e.startDate || '') && /^\d{4}-\d{2}-\d{2}$/.test(e.endDate || '')).map(e => ({
-    id: `hp_schedule_${e.id}`,
-    title: e.title,
-    startDate: e.startDate,
-    endDate: e.endDate,
-    source: 'homepage',
-    deadlineMs: scheduleDeadlineMs(e),
-    long: false,
-    rawDate: e.rawDate,
-  }));
-  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
-  const seenPeriods = new Set<string>();
-  for (const p of periods || []) {
-    // 같은 id가 두 번 오거나 날짜 형식이 이상한 행은 뺌 (목록 key 충돌·NaN 날짜 방지)
-    if (seenPeriods.has(p.id) || !isoRe.test(p.startDate) || !isoRe.test(p.endDate)) continue;
-    seenPeriods.add(p.id);
-    if (duplicatesHomepageEvent(p, events)) continue;
-    items.push({
-      // 마감 알림(buildPeriodReminderItems)의 itemId와 같은 hs_period_ 접두어 → 알림으로 열 때 찾을 수 있게
-      id: `hs_period_${p.id}`,
-      title: p.name,
-      startDate: p.startDate,
-      endDate: p.endDate,
-      source: 'hsctis',
-      deadlineMs: periodDeadlineMs(p),
-      long: p.always || periodDays(p) > MAX_ALERT_PERIOD_DAYS,
-    });
-  }
-  return items;
-}
-
-/** 진행 중(시작~종료 사이) / 예정 / 지난 묶음. 진행 중·예정은 마감 빠른 순, 지난 것은 최근 순 */
-export function groupSchedule(items: ScheduleItem[], nowMs: number) {
-  const today = todayIso(nowMs);
-  const ongoing = items.filter(i => i.startDate <= today && today <= i.endDate);
-  const upcoming = items.filter(i => i.startDate > today);
-  const past = items.filter(i => i.endDate < today);
-  const byStart = (a: ScheduleItem, b: ScheduleItem) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate);
-  return {
-    ongoing: ongoing.sort((a, b) => a.endDate.localeCompare(b.endDate)),
-    upcoming: upcoming.sort(byStart),
-    past: past.sort((a, b) => b.endDate.localeCompare(a.endDate)),
-  };
-}
+// 일정 목록 만들기·묶기는 마감 알림 예약에서도 써서 utils/schedule.ts에 있음
+export type { ScheduleItem } from '../utils/schedule';
+export { buildScheduleItems, groupSchedule } from '../utils/schedule';
+import { ScheduleItem, groupSchedule, todayIso } from '../utils/schedule';
 
 const md = (iso: string) => {
   const [, m, d] = iso.split('-');
