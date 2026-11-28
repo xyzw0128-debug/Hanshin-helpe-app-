@@ -4,13 +4,26 @@ export type MainTab = 'home' | 'todo' | 'news' | 'classes' | 'academics';
 export type TodoSub = 'all' | 'assignments' | 'lectures';
 /** 수업 탭의 하위 화면 */
 export type ClassesSub = 'timetable' | 'courses';
-/** 학사 탭의 화면: 허브(목록)와 하위 화면 */
-export type AcademicSub = 'hub' | 'grades' | 'graduation';
+/** 소식 탭의 하위 화면 */
+export type NewsSub = 'notices' | 'school' | 'schedule';
+/** 학사 탭의 화면: 허브(목록)와 하위 화면 (docs/ia-redesign.md 3.5) */
+export type AcademicSub =
+  | 'hub'
+  | 'grades'
+  | 'check'
+  | 'graduation'
+  | 'multiMajor'
+  | 'record'
+  | 'tuition'
+  | 'scholarship'
+  | 'rules';
+export const ACADEMIC_SUBS: AcademicSub[] = ['hub', 'grades', 'check', 'graduation', 'multiMajor', 'record', 'tuition', 'scholarship', 'rules'];
 
 /** 뒤로가기로 돌아갈 화면 (탭 + 탭 안의 하위 화면) */
 export interface ViewState {
   tab: MainTab;
   todoSub: TodoSub;
+  newsSub: NewsSub;
   academic: AcademicSub;
   classesSub: ClassesSub;
   /** 수업 > 과목에서 연 과목 상세 (course_id). null이면 과목 목록 */
@@ -25,6 +38,8 @@ export function sameView(a: ViewState, b: ViewState): boolean {
   switch (a.tab) {
     case 'todo':
       return a.todoSub === b.todoSub;
+    case 'news':
+      return a.newsSub === b.newsSub;
     case 'classes':
       return a.classesSub === b.classesSub && a.courseId === b.courseId;
     case 'academics':
@@ -68,6 +83,7 @@ export function parentView(v: ViewState): ViewState | null {
 export function restoreView(cur: ViewState, prev: ViewState): ViewState {
   const next: ViewState = { ...cur, tab: prev.tab };
   if (prev.tab === 'todo') next.todoSub = prev.todoSub;
+  if (prev.tab === 'news') next.newsSub = prev.newsSub;
   if (prev.tab === 'classes') Object.assign(next, { classesSub: prev.classesSub, courseId: prev.courseId });
   if (prev.tab === 'academics') next.academic = prev.academic;
   return next;
@@ -76,7 +92,7 @@ export function restoreView(cur: ViewState, prev: ViewState): ViewState {
 /** 알림·위젯이 열 화면. item은 그 화면에서 바로 열 항목 종류 */
 export interface ResolvedOpenTarget {
   view: Partial<ViewState> & { tab: MainTab };
-  item?: 'assignment' | 'notice';
+  item?: 'assignment' | 'notice' | 'school' | 'schedule';
 }
 
 /**
@@ -90,21 +106,23 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   if (tab === 'home' && itemId && itemId.startsWith('hp_')) [tab, sub] = ['news', 'school'];
   if (tab === 'home') return { view: { tab: 'home' } };
   if (tab === 'todo' && (!sub || sub === 'all')) return { view: { tab: 'todo', todoSub: 'all' } };
-  if (tab === 'news' && !sub) return { view: { tab: 'news' } };
+  if (tab === 'news' && !sub) return { view: { tab: 'news', newsSub: 'notices' } };
   if ((tab === 'todo' || tab === 'lms') && (sub === 'assignments' || sub === 'lectures')) {
     return { view: { tab: 'todo', todoSub: sub }, ...(sub === 'assignments' && itemId ? { item: 'assignment' } : {}) };
   }
   if ((tab === 'news' || tab === 'lms') && sub === 'notices') {
-    return { view: { tab: 'news' }, ...(itemId ? { item: 'notice' } : {}) };
+    return { view: { tab: 'news', newsSub: 'notices' }, ...(itemId ? { item: 'notice' } : {}) };
   }
-  // 학교 공지·일정 화면은 4단계에서 생김 → 그때까지는 학교 공지는 홈(공지 카드), 일정은 학사 탭
-  if (tab === 'news' && sub === 'school') return { view: { tab: 'home' } };
+  if (tab === 'news' && sub === 'school') {
+    return { view: { tab: 'news', newsSub: 'school' }, ...(itemId ? { item: 'school' } : {}) };
+  }
+  // academics:schedule = 예전 학사일정 마감 알림 (DeadlineReminders)
   if ((tab === 'news' && sub === 'schedule') || (tab === 'academics' && sub === 'schedule')) {
-    return { view: { tab: 'academics', academic: 'hub' } };
+    return { view: { tab: 'news', newsSub: 'schedule' }, ...(itemId ? { item: 'schedule' } : {}) };
   }
   if (tab === 'classes') return { view: { tab: 'classes', classesSub: 'timetable', courseId: null } };
   if (tab === 'academics') {
-    return { view: { tab: 'academics', academic: sub === 'grades' || sub === 'graduation' ? sub : 'hub' } };
+    return { view: { tab: 'academics', academic: ACADEMIC_SUBS.includes(sub as AcademicSub) ? (sub as AcademicSub) : 'hub' } };
   }
   return null;
 }

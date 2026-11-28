@@ -2531,7 +2531,7 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
 
   // 화면 기록: 홈으로 가면 비움, 같은 화면은 한 번만, 이전 화면부터 거슬러 올라감
   const { nextNavHistory, resolveOpenTarget } = await import('../src/utils/navHistory.ts');
-  const v = (tab, todoSub = 'assignments', academic = 'grades', classesSub = 'timetable', courseId = null) => ({ tab, todoSub, academic, classesSub, courseId });
+  const v = (tab, todoSub = 'assignments', academic = 'grades', classesSub = 'timetable', courseId = null, newsSub = 'notices') => ({ tab, todoSub, newsSub, academic, classesSub, courseId });
   let h = [];
   h = nextNavHistory(h, v('home'), v('todo'));
   h = nextNavHistory(h, v('todo'), v('todo', 'lectures'));
@@ -2568,18 +2568,20 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.deepStrictEqual(rt('lms:assignments', 'a1'), rt('todo:assignments', 'a1'), '옛 이름 lms:assignments');
   assert.deepStrictEqual(rt('lms:lectures', 'l1'), { view: { tab: 'todo', todoSub: 'lectures' } }, '강의는 상세를 열지 않음');
   assert.deepStrictEqual(rt('todo:assignments'), { view: { tab: 'todo', todoSub: 'assignments' } }, 'itemId 없으면 목록만');
-  assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news' }, item: 'notice' });
+  assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news', newsSub: 'notices' }, item: 'notice' });
   assert.deepStrictEqual(rt('news:notices', 'n1'), rt('lms:notices', 'n1'));
-  assert.deepStrictEqual(rt('academics:schedule'), { view: { tab: 'academics', academic: 'hub' } }, '학사일정 (일정 화면은 4단계)');
-  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'academics', academic: 'hub' } });
+  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'news', newsSub: 'schedule' }, item: 'schedule' }, '옛 학사일정 알림 → 소식 > 일정');
+  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'news', newsSub: 'schedule' } });
+  assert.deepStrictEqual(rt('academics:record'), { view: { tab: 'academics', academic: 'record' } });
+  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'hub' } }, '모르는 학사 화면은 허브');
   assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'hub' } }, '하위 없으면 학사 허브');
-  assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'home' } }, '학교 공지 (화면은 4단계)');
-  assert.deepStrictEqual(rt('home', 'hp_274_1'), { view: { tab: 'home' } });
+  assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'news', newsSub: 'school' }, item: 'school' });
+  assert.deepStrictEqual(rt('home', 'hp_274_1'), rt('news:school', 'hp_274_1'), '옛 홈페이지 새 글 알림(home + hp_*)');
   assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes', classesSub: 'timetable', courseId: null } });
   assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
   assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
   assert.deepStrictEqual(rt('todo'), { view: { tab: 'todo', todoSub: 'all' } }, '하위 없이 할 일 → 전체');
-  assert.deepStrictEqual(rt('news'), { view: { tab: 'news' } });
+  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'notices' } });
   assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
@@ -2643,7 +2645,9 @@ console.log('\nTest 43: HSCTIS service calls skip /cs/init (fallback on error)..
     await HsctisScraperService.getAllAcademicData('202400001');
     assert.deepStrictEqual(log.filter(l => l.startsWith('init')), [], '정상 응답이면 /cs/init을 보내지 않음');
     assert.deepStrictEqual(log.filter(l => l.startsWith('post')).sort(),
-      ['post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005']);
+      // 성적·시간표·졸업·채플 + 학사 하위 화면용(신청 기간 /cs/main, 장학, 등록금 조회 기간, 학적, 휴학, 복학)
+      ['post:/cs/main', 'post:ue61_0261006', 'post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005',
+        'post:ur61_0261002', 'post:us99_0299001', 'post:us99_0299006', 'post:us99_0299008']);
 
     // 실패 코드: 해당 메뉴만 초기화하고 1회만 재시도
     log.length = 0;
@@ -2696,11 +2700,11 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
   try {
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
 
-    // 세션이 살아 있으면 강제 로그인 없이 조회 4건
+    // 세션이 살아 있으면 강제 로그인 없이 조회 10건 (성적·시간표·졸업진단·채플 + 학사 하위 화면용 6건)
     NexacroClient.postService = async () => { posts++; return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false], '세션 재사용: force 로그인 없음');
-    assert.strictEqual(posts, 4, '성적·시간표·졸업진단·채플');
+    assert.strictEqual(posts, 10, '성적·시간표·졸업진단·채플 + 부가 6건');
 
     // 첫 조회가 로그인 페이지(만료)면 강제 로그인 후 한 번만 재시도
     logins.length = 0; posts = 0;
@@ -2714,7 +2718,7 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
-    assert.strictEqual(posts, 8, '만료 4건 + 재시도 4건');
+    assert.strictEqual(posts, 14, '만료 4건(부가 조회는 보내지 않음) + 재시도 10건');
 
     // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
     logins.length = 0;
@@ -2999,11 +3003,16 @@ console.log('\nTest 47: HSCTIS application periods...');
     const err2 = await HsctisScraperService.getApplicationPeriods().catch(e => e);
     assert.ok(err2 instanceof Error && !HsctisScraperService.isSessionError(err2));
 
-    // 학사 동기화에서는 아직 부르지 않음
+    // 학사 동기화에서 함께 부름 (화면 개편 4단계: 소식 > 일정, 학사 하위 화면). 실패해도 나머지 학사 데이터는 갱신
     const calls = [];
-    NexacroClient.postService = async (svc) => { calls.push(svc); return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
-    await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
-    assert.ok(!calls.includes('/cs/main'), '데이터 수집은 연결하지 않음');
+    NexacroClient.postService = async (svc) => {
+      calls.push(svc);
+      if (svc === '/cs/main') throw new Error('network');
+      return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' };
+    };
+    const synced = await HsctisScraperService.getAllAcademicData('202400001').catch(e => e);
+    assert.ok(calls.includes('/cs/main'), '학사 동기화에서 신청 기간도 조회');
+    assert.ok(!HsctisScraperService.isSessionError(synced), '신청 기간 실패는 세션 오류가 아님');
   } finally {
     NexacroClient.postService = origPost;
   }
@@ -3088,11 +3097,11 @@ console.log('\nTest 48: Tuition payments & scholarships...');
     ]);
     assert.deepStrictEqual(HsctisScraperService.parseScholarshipData(ok({})), []);
 
-    // 학사 동기화에서는 아직 부르지 않음
+    // 학사 동기화에서 함께 부름 (화면 개편 4단계)
     const calls = [];
     NexacroClient.postService = async (svc) => { calls.push(svc); return ok({}); };
     await HsctisScraperService.getAllAcademicData('202400001').catch(() => {});
-    assert.ok(!calls.includes('ur61_0261002') && !calls.includes('ue61_0261006'), '데이터 수집은 연결하지 않음');
+    assert.ok(calls.includes('ur61_0261002') && calls.includes('ue61_0261006'), '등록금·장학도 학사 동기화에서 조회');
   } finally {
     NexacroClient.postService = origPost;
   }
@@ -3143,7 +3152,7 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
     let data;
     try { data = await HsctisScraperService.getAllAcademicData('202400001'); } finally { HsctisScraperService.getTimetable = origTt; }
     assert.deepStrictEqual(data.studentRecord, rec);
-    assert.ok(!calls.some(c => /^us99_/.test(c)), '학적·휴복학 조회는 학사 동기화에서 부르지 않음');
+    assert.ok(['us99_0299001', 'us99_0299006', 'us99_0299008'].every(c => calls.includes(c)), '학적·휴복학도 학사 동기화에서 조회 (4단계)');
 
     // 휴학 결과: SRCH_GBCD 02, 기준 학기 YYYY+S
     let sent = null;

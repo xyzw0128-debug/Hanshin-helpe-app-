@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, MonitorSmartphone, RotateCw, Download, X } from 'lucide-react';
-import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting } from './types';
+import { UserConfig, AppStateData, AssignmentItem, NoticeItem, StudentProfile, HomeCardSetting, AcademicData } from './types';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
@@ -38,6 +38,18 @@ import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { HomeView, HomeHeader, HomeNavigateTarget } from './components/HomeView';
 import { LmsView, LmsHeader, TODO_TABS, NEWS_TABS } from './components/LmsView';
 import { AcademicHub, AcademicHubHeader } from './components/AcademicHub';
+import { SchoolNoticeList, ScheduleList, ScheduleSheet, ScheduleItem, buildScheduleItems, groupSchedule } from './components/NewsViews';
+import {
+  HiddenCard,
+  MultiMajorScreen,
+  RecordScreen,
+  RuleTopicId,
+  RulesScreen,
+  ScholarshipScreen,
+  StudyCheckScreen,
+  TuitionScreen,
+} from './components/AcademicScreens';
+import { ChapelCard } from './components/ChapelCard';
 import { ClassesHeader, CourseList, CourseDetail, CourseTab, CLASSES_SECTIONS, COURSE_TABS } from './components/ClassesView';
 import { SubpageLayout } from './components/SubpageLayout';
 import { ExitHint } from './components/ExitHint';
@@ -80,6 +92,20 @@ const EMPTY_STATE: AppStateData = {
   sentReminders: {},
 };
 
+/** 4단계에서 새로 연결한 학사 하위 화면 (성적·졸업 진단은 AcademicView) */
+const NEW_ACADEMIC_SCREENS: ViewState['academic'][] = ['check', 'multiMajor', 'record', 'tuition', 'scholarship', 'rules'];
+
+/** 학사 정보를 한 번도 불러오지 않았을 때 하위 화면 자리 */
+const HiddenCardEmpty: React.FC<{ onRefresh: () => void; isLoading: boolean }> = ({ onRefresh, isLoading }) => (
+  <button
+    onClick={onRefresh}
+    disabled={isLoading}
+    className="w-full p-6 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl text-xs font-bold text-zinc-600 dark:text-zinc-300 disabled:opacity-60"
+  >
+    {isLoading ? '처음 불러오는 중이에요 (몇 초 걸려요)' : '학사 정보를 아직 불러오지 않았어요. 눌러서 불러오기'}
+  </button>
+);
+
 /** 할 일 탭 배지에 셀 마감 범위 */
 const DUE_SOON_MS = 24 * 60 * 60 * 1000;
 
@@ -102,6 +128,11 @@ export const App: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [todoSub, setTodoSub] = useState<ViewState['todoSub']>('all');
+  const [newsSub, setNewsSub] = useState<ViewState['newsSub']>('notices');
+  // 소식 > 학교 공지의 게시판 칩, 열어 둔 일정 상세, 학사 규정에서 바로 보여 줄 섹션
+  const [schoolBoard, setSchoolBoard] = useState<string>('all');
+  const [selectedSchedule, setSelectedSchedule] = useState<ScheduleItem | null>(null);
+  const [ruleFocus, setRuleFocus] = useState<RuleTopicId | null>(null);
   const [academicSub, setAcademicSub] = useState<ViewState['academic']>('hub');
   const [classesSub, setClassesSub] = useState<ViewState['classesSub']>('timetable');
   const [courseId, setCourseId] = useState<string | null>(null);
@@ -131,13 +162,14 @@ export const App: React.FC = () => {
   // 기록을 거슬러 이전 화면 → 홈으로 돌아간다. 홈 탭으로 가면 기록을 비워 홈에서는 "한 번 더 누르면 종료".
   // (WebView history는 쓰지 않음: services/backNav.ts 참고)
   const [navHistory, setNavHistory] = useState<ViewState[]>([]);
-  const currentView: ViewState = { tab: activeTab, todoSub, academic: academicSub, classesSub, courseId };
+  const currentView: ViewState = { tab: activeTab, todoSub, newsSub, academic: academicSub, classesSub, courseId };
   const viewRef = useRef<ViewState>(currentView);
   viewRef.current = currentView;
 
   const applyView = (v: ViewState) => {
     setActiveTab(v.tab);
     setTodoSub(v.todoSub);
+    setNewsSub(v.newsSub);
     setAcademicSub(v.academic);
     setClassesSub(v.classesSub);
     setCourseId(v.courseId);
@@ -175,7 +207,7 @@ export const App: React.FC = () => {
 
   /** 로그아웃·계정 바뀜: 화면 상태와 이전 계정의 학사 동기화 실패 기록·열려던 알림 항목을 처음으로 */
   const resetView = useCallback(() => {
-    const v: ViewState = { tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null };
+    const v: ViewState = { tab: 'home', todoSub: 'all', newsSub: 'notices', academic: 'hub', classesSub: 'timetable', courseId: null };
     setNavHistory([]);
     viewRef.current = v;
     applyView(v);
@@ -252,6 +284,7 @@ export const App: React.FC = () => {
   const closeSheet = () => {
     setSelectedAssignment(null);
     setSelectedNotice(null);
+    setSelectedSchedule(null);
   };
   const closeTopSubpage = () => setSubpages(prev => prev.slice(0, -1));
   useBackHandler(subpages.length > 0, closeTopSubpage);
@@ -434,9 +467,21 @@ export const App: React.FC = () => {
       // 앱이 켜져 있는 동안은 종합정보 세션을 재사용하고, 만료가 확인될 때만 SSO로 다시 로그인
       const fetched = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
       // 학적 요약은 새로 로그인했을 때만 오므로, 세션을 재사용해 비어 있으면 이전 값을 유지
+      // 부가 정보(학적 변동·등록금 등)도 조회에 실패해 비어 있으면 이전 값을 유지
+      const prev = stateRef.current.academicData;
       const academicData = {
         ...fetched,
-        studentRecord: fetched.studentRecord ?? stateRef.current.academicData?.studentRecord ?? null,
+        studentRecord: fetched.studentRecord ?? prev?.studentRecord ?? null,
+        // 등록금은 조회 기간이 아니면 빈 목록이 오므로 마지막으로 본 값을 남겨 둠 (설계 3.5)
+        tuition:
+          fetched.tuition && !fetched.tuition.available && !fetched.tuition.payments.length && prev?.tuition?.payments.length
+            ? { available: false, payments: prev.tuition.payments }
+            : fetched.tuition ?? prev?.tuition,
+        scholarships: fetched.scholarships ?? prev?.scholarships,
+        leaveRequests: fetched.leaveRequests ?? prev?.leaveRequests,
+        recordChanges: fetched.recordChanges ?? prev?.recordChanges,
+        majorRequests: fetched.majorRequests ?? prev?.majorRequests,
+        applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
       };
       const nextState = { ...stateRef.current, academicData };
       stateRef.current = nextState;
@@ -570,6 +615,58 @@ export const App: React.FC = () => {
     else goTo({ tab: target.tab });
   };
 
+  const changeLmsSub = (sub: ViewState['todoSub'] | ViewState['newsSub']) => {
+    if (activeTab === 'todo') goTo({ todoSub: sub as ViewState['todoSub'] });
+    else goTo({ newsSub: sub as ViewState['newsSub'] });
+  };
+
+  // 소식 > 일정 = 홈페이지 학사일정 + 종합정보 신청 기간
+  const scheduleItems = useMemo(
+    () => buildScheduleItems(state.homepage, state.academicData?.applicationPeriods),
+    [state.homepage, state.academicData?.applicationPeriods]
+  );
+  const scheduleGroups = useMemo(() => groupSchedule(scheduleItems, nowMs), [scheduleItems, nowMs]);
+  // 학사 화면에 보여 줄 관련 신청 기간: 진행 중·예정, 오래 열려 있는 상시성 기간은 뺌
+  const activeSchedule = useMemo(
+    () => [...scheduleGroups.ongoing, ...scheduleGroups.upcoming].filter(i => !i.long),
+    [scheduleGroups]
+  );
+  const ongoingScheduleTitles = useMemo(
+    () => scheduleGroups.ongoing.filter(i => !i.long).map(i => i.title),
+    [scheduleGroups]
+  );
+
+  const openRule = (topic: RuleTopicId) => {
+    setRuleFocus(topic);
+    goTo({ academic: 'rules' });
+  };
+
+  const renderAcademicScreen = () => {
+    const props = {
+      data: state.academicData || ({ lastUpdated: null, gradeSummary: null, timetable: [], graduation: null } as AcademicData),
+      studentNo: profile.studentNo,
+      schedule: activeSchedule,
+      onOpenSchedule: setSelectedSchedule,
+      onOpenRule: openRule,
+    };
+    switch (academicSub) {
+      case 'check':
+        return <StudyCheckScreen {...props} />;
+      case 'multiMajor':
+        return <MultiMajorScreen {...props} />;
+      case 'record':
+        return <RecordScreen {...props} />;
+      case 'tuition':
+        return <TuitionScreen {...props} />;
+      case 'scholarship':
+        return <ScholarshipScreen {...props} />;
+      case 'rules':
+        return <RulesScreen focus={ruleFocus} />;
+      default:
+        return null;
+    }
+  };
+
   const homeCards: HomeCardSetting[] = useMemo(() => normalizeHomeCards(config?.homeCards), [config?.homeCards]);
 
   const profile: StudentProfile = {
@@ -590,7 +687,9 @@ export const App: React.FC = () => {
       const cur = viewRef.current;
       // 탭 안의 하위 화면이면 먼저 그 탭의 위 화면으로 (과목 상세 → 과목 목록, 학사 하위 → 허브)
       // (docs/ia-redesign.md 4.3: 화면 스택 한 단계 뒤로 → 탭 루트 → 홈)
-      const up = parentView(cur);
+      // 단, 같은 탭 안에서 온 기록이 있으면 그쪽이 먼저 (학업 점검 → 규정 보기 → 뒤로 = 학업 점검)
+      const sameTabPrev = history.length > 0 && history[history.length - 1].tab === cur.tab;
+      const up = sameTabPrev ? null : parentView(cur);
       if (up) {
         const rest = upNavHistory(history, cur, up);
         navHistoryRef.current = rest; // 빠르게 연달아 눌러도 같은 화면을 두 번 꺼내지 않게
@@ -621,7 +720,7 @@ export const App: React.FC = () => {
 
   // ---------- 알림·위젯을 눌러 연 화면 ----------
   // 항목이 아직 목록에 없으면(백그라운드에서 먼저 알게 된 새 항목) 동기화가 끝난 뒤 한 번 더 찾아 연다
-  const pendingOpenItemRef = useRef<{ kind: 'assignment' | 'notice'; itemId: string } | null>(null);
+  const pendingOpenItemRef = useRef<{ kind: 'assignment' | 'notice' | 'school' | 'schedule'; itemId: string } | null>(null);
   const tryOpenPendingItem = () => {
     const pending = pendingOpenItemRef.current;
     if (!pending) return;
@@ -632,6 +731,21 @@ export const App: React.FC = () => {
         pendingOpenItemRef.current = null;
         setSelectedNotice(null);
         setSelectedAssignment(a);
+      }
+    } else if (pending.kind === 'school') {
+      // hp_<게시판>_<글번호>: 그 게시판 칩을 고르고, 목록에 있으면 원문을 연다
+      const m = /^hp_(\d+)_(\d+)$/.exec(pending.itemId);
+      pendingOpenItemRef.current = null;
+      if (m) {
+        setSchoolBoard(m[1]);
+        const n = (st.homepage?.notices?.[m[1]] || []).find(x => x.artclNo === m[2]);
+        if (n) openExternal(n.url);
+      }
+    } else if (pending.kind === 'schedule') {
+      const item = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods).find(x => x.id === pending.itemId);
+      if (item) {
+        pendingOpenItemRef.current = null;
+        setSelectedSchedule(item);
       }
     } else if (pending.kind === 'notice') {
       const n = st.notices.find(x => x.id === pending.itemId);
@@ -674,7 +788,7 @@ export const App: React.FC = () => {
       off();
     };
   }, [loggedIn]);
-  useEffect(tryOpenPendingItem, [state.assignments, state.notices]);
+  useEffect(tryOpenPendingItem, [state.assignments, state.notices, state.homepage, state.academicData]);
   const wasSyncingRef = useRef(false);
   useEffect(() => {
     if (wasSyncingRef.current && !isSyncing) {
@@ -710,6 +824,8 @@ export const App: React.FC = () => {
     ? { tabs: null, active: '', onChange: () => undefined }
     : activeTab === 'todo'
     ? { tabs: TODO_TABS, active: todoSub, onChange: id => goTo({ todoSub: id as ViewState['todoSub'] }) }
+    : activeTab === 'news'
+    ? { tabs: NEWS_TABS, active: newsSub, onChange: id => goTo({ newsSub: id as ViewState['newsSub'] }) }
     : activeTab === 'classes' && courseId
     ? { tabs: COURSE_TABS.map(t => t.id), active: courseTab, onChange: id => setCourseTab(id as CourseTab) }
     : activeTab === 'classes'
@@ -722,7 +838,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
     setScrolled(false);
-  }, [activeTab, todoSub, academicSub, classesSub, courseId, courseTab]);
+  }, [activeTab, todoSub, newsSub, academicSub, classesSub, courseId, courseTab]);
 
   if (!config) {
     return (
@@ -842,8 +958,8 @@ export const App: React.FC = () => {
             title={activeTab === 'todo' ? '할 일' : '소식'}
             tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
             state={state}
-            subTab={activeTab === 'todo' ? todoSub : 'notices'}
-            onSubTabChange={sub => sub !== 'notices' && goTo({ todoSub: sub })}
+            subTab={activeTab === 'todo' ? todoSub : newsSub}
+            onSubTabChange={changeLmsSub}
             readNoticeIds={readNoticeIdSet}
             query={lmsQuery}
             onQueryChange={setLmsQuery}
@@ -963,13 +1079,19 @@ export const App: React.FC = () => {
           />
         )}
 
-        {isLmsTab && (
+        {activeTab === 'news' && newsSub === 'school' && (
+          <SchoolNoticeList homepage={state.homepage} board={schoolBoard} onBoardChange={setSchoolBoard} query={lmsQuery || ''} />
+        )}
+        {activeTab === 'news' && newsSub === 'schedule' && (
+          <ScheduleList items={scheduleItems} query={lmsQuery || ''} onOpen={setSelectedSchedule} />
+        )}
+        {(activeTab === 'todo' || (activeTab === 'news' && newsSub === 'notices')) && (
           <LmsView
             key={`${activeTab}_${listResetKey}`}
             state={state}
             tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
-            subTab={activeTab === 'todo' ? todoSub : 'notices'}
-            onSubTabChange={sub => sub !== 'notices' && goTo({ todoSub: sub })}
+            subTab={activeTab === 'todo' ? todoSub : newsSub}
+            onSubTabChange={changeLmsSub}
             query={lmsQuery}
             readNoticeIds={readNoticeIdSet}
             onOpenAssignment={openAssignment}
@@ -1001,11 +1123,30 @@ export const App: React.FC = () => {
             hidden={academicHidden}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
-            onOpen={screen => goTo({ academic: screen })}
+            onOpen={screen => {
+              setRuleFocus(null);
+              goTo({ academic: screen });
+            }}
+            ongoingTitles={ongoingScheduleTitles}
           />
         )}
 
-        {((activeTab === 'classes' && classesSub === 'timetable') || (activeTab === 'academics' && academicSub !== 'hub')) && (
+        {activeTab === 'academics' && NEW_ACADEMIC_SCREENS.includes(academicSub) && (
+          academicHidden && academicSub !== 'rules' ? (
+            <HiddenCard onReveal={() => setAcademicRevealed(true)} />
+          ) : !state.academicData && academicSub !== 'rules' ? (
+            <HiddenCardEmpty onRefresh={handleSyncAcademic} isLoading={isAcademicSyncing} />
+          ) : (
+            renderAcademicScreen()
+          )
+        )}
+
+        {activeTab === 'classes' && classesSub === 'timetable' && state.academicData?.chapel?.enrolled && (
+          <ChapelCard chapel={state.academicData.chapel} />
+        )}
+
+        {((activeTab === 'classes' && classesSub === 'timetable') ||
+          (activeTab === 'academics' && (academicSub === 'grades' || academicSub === 'graduation'))) && (
           <Suspense fallback={<div className="h-40 bg-zinc-200/60 dark:bg-zinc-800/60 rounded-2xl animate-pulse" />}>
           <AcademicView
             key={activeTab}
@@ -1050,6 +1191,7 @@ export const App: React.FC = () => {
 
       {/* 상세 바텀시트 */}
       <DetailBottomSheet assignment={selectedAssignment} notice={selectedNotice} onClose={closeSheet} />
+      <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)} />
 
       {/* 하단 탭 */}
       <div className="absolute bottom-0 inset-x-0 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur border-t border-zinc-200/80 dark:border-zinc-800 flex items-center justify-around px-2 z-20">

@@ -8,12 +8,12 @@ import { NoticeCard } from './NoticeCard';
 import { formatSyncTime, parseNoticeDate } from '../utils/date';
 import { isActiveAssignment, isActiveLecture, isQuizItem } from '../utils/lmsItems';
 import { parseLectureDeadline } from '../services/lmsScraper';
-import type { TodoSub } from '../utils/navHistory';
+import type { NewsSub, TodoSub } from '../utils/navHistory';
 import { useNow } from '../hooks/useNow';
 import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
 
 /** 할 일 탭(과제·퀴즈, 강의)과 소식 탭(과목 공지)이 나눠 쓰는 LMS 목록 화면 */
-export type LmsSubTab = TodoSub | 'notices';
+export type LmsSubTab = TodoSub | NewsSub;
 
 interface LmsViewProps {
   state: AppStateData;
@@ -238,16 +238,20 @@ export const LMS_SUB_TABS: Array<{ id: LmsSubTab; label: string }> = [
   { id: 'assignments', label: '과제·퀴즈' },
   { id: 'lectures', label: '온라인 강의' },
   { id: 'notices', label: '과목 공지' },
+  { id: 'school', label: '학교 공지' },
+  { id: 'schedule', label: '일정' },
 ];
 
 export const TODO_TABS: TodoSub[] = ['all', 'assignments', 'lectures'];
-export const NEWS_TABS: LmsSubTab[] = ['notices'];
+export const NEWS_TABS: NewsSub[] = ['notices', 'school', 'schedule'];
 
 const SEARCH_PLACEHOLDER: Record<LmsSubTab, string> = {
   all: '과제·강의',
   assignments: '과제·강의',
   lectures: '과제·강의',
   notices: '공지',
+  school: '학교 공지',
+  schedule: '일정',
 };
 
 /** 할 일·소식 상단 바: 제목(또는 검색창) · 검색 · 새로고침 · 설정 · 하위 탭(둘 이상일 때) */
@@ -366,6 +370,8 @@ export const LmsView: React.FC<LmsViewProps> = ({
     assignments: assignments.length,
     lectures: lectures.length,
     notices: notices.length,
+    school: 0,
+    schedule: 0,
   };
 
   return (
@@ -405,7 +411,7 @@ export const LmsView: React.FC<LmsViewProps> = ({
         <TodoList
           assignments={assignments}
           lectures={lectures}
-          sub={subTab}
+          sub={subTab as TodoSub}
           query={q}
           onOpenAssignment={onOpenAssignment}
           notSynced={state.courses.length === 0}

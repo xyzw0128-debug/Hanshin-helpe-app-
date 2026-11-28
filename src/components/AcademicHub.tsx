@@ -11,10 +11,16 @@ export const hasAcademicData = (academicData?: AcademicData | null): academicDat
   !!academicData &&
   (!!academicData.gradeSummary || !!academicData.graduation || (academicData.timetable || []).length > 0);
 
-/** 학사 하위 화면 이름 (허브 목록 순서). 4단계에서 학업 점검·다전공·학적 등이 더해짐 */
+/** 학사 하위 화면 이름 (허브 목록 순서, docs/ia-redesign.md 2.2) */
 export const ACADEMIC_SCREENS: Array<{ id: Exclude<AcademicSub, 'hub'>; label: string }> = [
   { id: 'grades', label: '성적' },
+  { id: 'check', label: '학업 점검' },
   { id: 'graduation', label: '졸업 진단' },
+  { id: 'multiMajor', label: '다전공' },
+  { id: 'record', label: '학적·휴복학' },
+  { id: 'tuition', label: '등록금' },
+  { id: 'scholarship', label: '장학금' },
+  { id: 'rules', label: '학사 규정' },
 ];
 
 /** 길게 누르면 잠깐 보여 주는 동안의 시간 */
@@ -146,7 +152,9 @@ export const AcademicHub: React.FC<{
   isLoading: boolean;
   onRefresh: () => void;
   onOpen: (screen: Exclude<AcademicSub, 'hub'>) => void;
-}> = ({ academicData, studentNo, hidden, isLoading, onRefresh, onOpen }) => {
+  /** 진행 중인 일정 제목 (학적·다전공 관련 신청 기간을 요약 카드에 띄움) */
+  ongoingTitles?: string[];
+}> = ({ academicData, studentNo, hidden, isLoading, onRefresh, onOpen, ongoingTitles = [] }) => {
   const grades = academicData?.gradeSummary;
   const record = academicData?.studentRecord;
 
@@ -157,14 +165,17 @@ export const AcademicHub: React.FC<{
       const warn = checkAcademicWarnings(grades);
       if (warn.consecutive > 0) {
         lines.push({
-          to: 'grades',
+          to: 'check',
           danger: true,
           text: warn.dismissalRisk ? '학사경고 받음 · 다음 학기에 또 받으면 제적' : `학사경고 받음 (연속 ${warn.consecutive}회)`,
         });
       }
       const retake = findRetakeCandidates(grades);
-      if (retake.length > 0) lines.push({ to: 'grades', text: `재수강 가능 ${retake.length}과목` });
+      if (retake.length > 0) lines.push({ to: 'check', text: `재수강 가능 ${retake.length}과목` });
     }
+    // 학적·다전공과 관련된 신청 기간만 (신청 기간 자체는 민감 정보가 아님)
+    if (ongoingTitles.some(t => /휴학|복학/.test(t))) lines.push({ to: 'record', text: '휴학·복학 신청 기간 진행 중' });
+    if (ongoingTitles.some(t => /복수전공|부전공|다전공|융합전공|연계전공/.test(t))) lines.push({ to: 'multiMajor', text: '다전공 신청 기간 진행 중' });
     const review = reviewGraduation(academicData?.graduation, grades, record, buildStudentContext(studentNo, record));
     // 성적으로 취득학점을 계산하지 못했으면(성적 조회 실패 등) 학점 수치를 믿을 수 없어 보여 주지 않음
     const computed = !!review?.creditsComputed;
@@ -197,6 +208,7 @@ export const AcademicHub: React.FC<{
           누적 평점 <Masked hidden={hidden}>{grades.totalGpa.toFixed(2)}</Masked>
         </>
       ) : null,
+      record: record?.status ? <Masked hidden={hidden}>{record.status}</Masked> : null,
       graduation: academicData?.graduation && computed ? (
         <>
           달성률 <Masked hidden={hidden}>{academicData.graduation.completionPercent}%</Masked>
@@ -204,7 +216,7 @@ export const AcademicHub: React.FC<{
       ) : null,
     };
     return { lines, summary };
-  }, [academicData, grades, record, studentNo, hidden]);
+  }, [academicData, grades, record, studentNo, hidden, ongoingTitles]);
 
   if (!hasAcademicData(academicData)) {
     return (

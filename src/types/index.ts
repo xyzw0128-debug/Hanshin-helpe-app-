@@ -327,6 +327,13 @@ export interface AcademicData {
   graduation: GraduationDiagnosis | null;
   chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
   studentRecord?: StudentRecord | null; // 종합정보에 새로 로그인했을 때만 갱신 (세션 재사용 시 이전 값 유지)
+  // 아래는 학사 하위 화면용 (화면 개편 4단계). 조회에 실패하면 undefined → 저장할 때 이전 값 유지
+  tuition?: TuitionInfo;
+  scholarships?: ScholarshipPayment[];
+  leaveRequests?: LeaveRequest[]; // 휴학·복학 신청 처리 상태 (이번 학기)
+  recordChanges?: RecordChange[];
+  majorRequests?: MajorRequest[];
+  applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
 }
 
 /** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */

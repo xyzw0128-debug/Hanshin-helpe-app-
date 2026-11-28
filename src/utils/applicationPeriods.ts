@@ -5,9 +5,8 @@ import type { NexacroResult } from '../services/nexacroClient';
 /**
  * 종합정보 신청·조회 기간 (cs.main selectSchedule) 해석과 알림 판단.
  *
- * 아직 앱 동기화에는 연결하지 않음: 학생마다 해당 일정(생활관·복수전공·장학 등)이 달라서
- * 어떤 일정을 누구에게 알릴지 정한 뒤 연결한다. 연결할 때는
- *   - 조회: HsctisScraperService.getApplicationPeriods() (학사 새로 고침에 함께)
+ * 조회는 학사 새로 고침에 연결됨(화면 개편 4단계, 소식 > 일정에 표시). 알림은 학생마다 해당 일정
+ * (생활관·복수전공·장학 등)이 달라서 어떤 일정을 누구에게 알릴지 정한 뒤 연결한다. 연결할 때는
  *   - 마감 알림: buildPeriodReminderItems() → syncDeadlineReminders 목록에 합치기
  *   - 시작 알림: findNewlyOpenedPeriods() → 알린 id를 저장
  *
