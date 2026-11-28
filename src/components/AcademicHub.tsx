@@ -7,7 +7,7 @@ import { buildStudentContext, reviewGraduation } from '../utils/graduationCheck'
 import type { AcademicSub } from '../utils/navHistory';
 
 /** 학사 정보를 불러온 적이 있는지 (성적이나 시간표 중 하나라도) */
-export const hasAcademicData = (academicData?: AcademicData): boolean =>
+export const hasAcademicData = (academicData?: AcademicData | null): academicData is AcademicData =>
   !!academicData && (!!academicData.gradeSummary || (academicData.timetable || []).length > 0);
 
 /** 학사 하위 화면 이름 (허브 목록 순서). 4단계에서 학업 점검·다전공·학적 등이 더해짐 */

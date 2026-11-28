@@ -21,7 +21,16 @@ import { initDebugLog, debugLog } from './services/debugLog';
 import { applyReleasePolicy } from './services/buildPolicy';
 import { canRelogin, isSyncPaused, onSyncPausedChange, resumeSync } from './services/sessionGuard';
 import { normalizeHomeCards } from './utils/homeCards';
-import { MainTab, nextNavHistory, resolveOpenTarget, sameView, ViewState } from './utils/navHistory';
+import {
+  MainTab,
+  nextNavHistory,
+  parentView,
+  resolveOpenTarget,
+  restoreView,
+  sameView,
+  upNavHistory,
+  ViewState,
+} from './utils/navHistory';
 import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { parseLectureDeadline } from './services/lmsScraper';
 
@@ -145,14 +154,34 @@ export const App: React.FC = () => {
 
   const switchTab = useCallback((tab: MainTab) => goTo({ tab }), [goTo]);
 
+  /** 탭 안에서 한 단계 위로 (과목 상세 → 과목 목록, 학사 하위 화면 → 허브). 이미 루트면 false */
+  const goUp = useCallback((): boolean => {
+    const cur = viewRef.current;
+    const up = parentView(cur);
+    if (!up) return false;
+    setNavHistory(h => upNavHistory(h, cur, up));
+    viewRef.current = up;
+    applyView(up);
+    return true;
+  }, []);
+
   // 하단 탭 누르기: 다른 탭이면 그 탭으로, 지금 탭이면 맨 위로 + 루트 화면으로 (과목 상세 → 과목 목록)
   const contentRef = useRef<HTMLDivElement>(null);
   const pressTab = (tab: MainTab) => {
     if (tab !== viewRef.current.tab) return switchTab(tab);
-    if (tab === 'classes' && viewRef.current.courseId) goTo({ courseId: null });
-    if (tab === 'academics' && viewRef.current.academic !== 'hub') goTo({ academic: 'hub' });
+    goUp();
     contentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  /** 로그아웃·계정 바뀜: 화면 상태와 이전 계정의 학사 동기화 실패 기록·열려던 알림 항목을 처음으로 */
+  const resetView = useCallback(() => {
+    const v: ViewState = { tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null };
+    setNavHistory([]);
+    viewRef.current = v;
+    applyView(v);
+    academicSyncFailedRef.current = false;
+    pendingOpenItemRef.current = null;
+  }, []);
 
   const openCourse = (id: string) => {
     setCourseTab('todo');
@@ -177,7 +206,7 @@ export const App: React.FC = () => {
     setSelectedAssignment(null);
     setSelectedNotice(null);
     setLmsQuery(null);
-    goHome();
+    resetView();
     setLoginNotice(CREDENTIALS_REJECTED_NOTICE);
     try {
       await saveConfig(next); // 비밀번호가 비면 보안 저장소의 비밀번호도 지움
@@ -187,7 +216,7 @@ export const App: React.FC = () => {
     } catch (e) {
       console.warn('Credentials-rejected cleanup failed', e);
     }
-  }, [goHome]);
+  }, [resetView]);
 
   const { isSyncing, performSync } = useLmsSync(
     config,
@@ -231,6 +260,8 @@ export const App: React.FC = () => {
   // 할 일·소식 검색 (null = 닫힘). 뒤로가기로 닫고, 다른 탭으로 가면 닫음
   const isLmsTab = activeTab === 'todo' || activeTab === 'news';
   const [lmsQuery, setLmsQuery] = useState<string | null>(null);
+  // 올리면 할 일·소식 목록을 새로 그려 거르기를 처음으로 (알림으로 열 때)
+  const [listResetKey, setListResetKey] = useState(0);
   useBackHandler(lmsQuery !== null && isLmsTab, () => setLmsQuery(null));
   useEffect(() => {
     setLmsQuery(null);
@@ -520,12 +551,8 @@ export const App: React.FC = () => {
     setSubpages([]);
     closeSheet();
     setLmsQuery(null);
-    goHome();
     // 다음 로그인(다른 계정일 수 있음)이 이전 화면 상태·학사 동기화 실패 기록을 물려받지 않게
-    applyView({ tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null });
-    viewRef.current = { tab: 'home', todoSub: 'all', academic: 'hub', classesSub: 'timetable', courseId: null };
-    academicSyncFailedRef.current = false;
-    pendingOpenItemRef.current = null;
+    resetView();
 
     await LmsAuthService.logout();
     // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
@@ -537,6 +564,7 @@ export const App: React.FC = () => {
   const navigate = (target: HomeNavigateTarget) => {
     if (target.tab === 'todo') goTo({ tab: 'todo', todoSub: target.sub });
     else if (target.tab === 'academics') goTo({ tab: 'academics', ...(target.sub ? { academic: target.sub } : {}) });
+    else if (target.tab === 'classes') goTo({ tab: 'classes', classesSub: 'timetable', courseId: null });
     else goTo({ tab: target.tab });
   };
 
@@ -557,24 +585,27 @@ export const App: React.FC = () => {
     setRootBack(loggedIn && (navHistory.length > 0 || activeTab !== 'home'), () => {
       if (!loggedIn) return false;
       const history = navHistoryRef.current;
+      const cur = viewRef.current;
+      // 탭 안의 하위 화면이면 먼저 그 탭의 위 화면으로 (과목 상세 → 과목 목록, 학사 하위 → 허브)
+      // (docs/ia-redesign.md 4.3: 화면 스택 한 단계 뒤로 → 탭 루트 → 홈)
+      const up = parentView(cur);
+      if (up) {
+        const rest = upNavHistory(history, cur, up);
+        navHistoryRef.current = rest; // 빠르게 연달아 눌러도 같은 화면을 두 번 꺼내지 않게
+        setNavHistory(rest);
+        viewRef.current = up;
+        applyView(up);
+        return true;
+      }
       const prev = history[history.length - 1];
       if (prev) {
         const rest = history.slice(0, -1);
-        navHistoryRef.current = rest; // 빠르게 연달아 눌러도 같은 화면을 두 번 꺼내지 않게
+        navHistoryRef.current = rest;
         setNavHistory(rest);
-        viewRef.current = prev;
-        applyView(prev);
-        return true;
-      }
-      // 기록 없이 과목 상세에 있으면(홈을 거쳐 수업 탭으로 돌아온 경우) 과목 목록으로
-      if (viewRef.current.tab === 'classes' && viewRef.current.courseId) {
-        viewRef.current = { ...viewRef.current, courseId: null };
-        setCourseId(null);
-        return true;
-      }
-      if (viewRef.current.tab === 'academics' && viewRef.current.academic !== 'hub') {
-        viewRef.current = { ...viewRef.current, academic: 'hub' };
-        setAcademicSub('hub');
+        // 다른 탭이 기억하는 화면(과목 상세 등)은 그대로 두고 돌아갈 탭의 화면만 되돌림
+        const next = restoreView(cur, prev);
+        viewRef.current = next;
+        applyView(next);
         return true;
       }
       if (viewRef.current.tab !== 'home') {
@@ -622,6 +653,8 @@ export const App: React.FC = () => {
     setSubpages([]);
     closeSheet();
     setLmsQuery(null);
+    // 할 일·소식 목록의 과목·상태·안 읽음 거르기를 풀어 알림으로 온 항목이 목록에 보이게
+    if (r.view.tab === 'todo' || r.view.tab === 'news') setListResetKey(k => k + 1);
     if (r.view.tab === 'home') goHome();
     else goTo(r.view);
     pendingOpenItemRef.current = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
@@ -644,7 +677,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (wasSyncingRef.current && !isSyncing) {
       tryOpenPendingItem();
-      pendingOpenItemRef.current = null; // 동기화 뒤에도 없으면 포기 (나중에 뜬금없이 열리지 않게)
+      // 동기화 뒤에도 없으면 포기 (나중에 뜬금없이 열리지 않게). 목록은 이미 열려 있음 (설계 4.2)
+      if (pendingOpenItemRef.current) showToast('항목을 찾을 수 없어요. 삭제됐거나 기간이 끝났을 수 있어요.');
+      pendingOpenItemRef.current = null;
     }
     wasSyncingRef.current = isSyncing;
   }, [isSyncing]);
@@ -721,6 +756,7 @@ export const App: React.FC = () => {
             // 다른 계정으로 로그인하면 이전 계정의 화면 데이터·본 항목 기록을 비움
             const switchingUser = !!config.userId && config.userId !== id;
             if (switchingUser) {
+              resetView();
               setState(EMPTY_STATE);
               stateRef.current = EMPTY_STATE;
               await saveAppState(EMPTY_STATE);
@@ -823,7 +859,7 @@ export const App: React.FC = () => {
             courseId={courseId}
             courseTab={courseTab}
             onCourseTabChange={setCourseTab}
-            onCloseCourse={() => goTo({ courseId: null })}
+            onCloseCourse={goUp}
             isAcademicLoading={isAcademicSyncing}
             onRefreshAcademic={handleSyncAcademic}
             isSyncing={isSyncing}
@@ -835,7 +871,7 @@ export const App: React.FC = () => {
         {activeTab === 'academics' && (
           <AcademicHubHeader
             screen={academicSub}
-            onBack={() => goTo({ academic: 'hub' })}
+            onBack={goUp}
             academicData={state.academicData}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
@@ -890,7 +926,7 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
-        {syncPaused && (activeTab === 'home' || isLmsTab) && (
+        {syncPaused && (activeTab === 'home' || isLmsTab || isCoursesView) && (
           <div className="mb-3.5 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-2xl flex items-start gap-2.5">
             <MonitorSmartphone className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0">
@@ -927,7 +963,7 @@ export const App: React.FC = () => {
 
         {isLmsTab && (
           <LmsView
-            key={activeTab}
+            key={`${activeTab}_${listResetKey}`}
             state={state}
             tabs={activeTab === 'todo' ? TODO_TABS : NEWS_TABS}
             subTab={activeTab === 'todo' ? todoSub : 'notices'}
@@ -945,6 +981,7 @@ export const App: React.FC = () => {
         )}
         {isCoursesView && courseId && (
           <CourseDetail
+            key={courseId}
             state={state}
             courseId={courseId}
             tab={courseTab}

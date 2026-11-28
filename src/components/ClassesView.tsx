@@ -54,7 +54,7 @@ export const ClassesHeader: React.FC<{
   const { state, section, courseId, course } = props;
   const nowMs = useNow().getTime();
 
-  if (courseId) {
+  if (courseId && section === 'courses') {
     const unread = state.notices.filter(n => n.courseId === courseId && !props.readNoticeIds.has(n.id)).length;
     return (
       <>
@@ -70,6 +70,9 @@ export const ClassesHeader: React.FC<{
               <p className="text-[11px] leading-4 font-semibold text-zinc-500 dark:text-zinc-400 truncate">{course.prof_nm}</p>
             )}
           </div>
+          <HeaderIconButton label="설정" onClick={props.onOpenSettings}>
+            <Settings className="w-5 h-5" />
+          </HeaderIconButton>
         </div>
         <HeaderTabs
           tabs={COURSE_TABS.map(t => ({ ...t, badge: t.id === 'notices' ? unread : undefined }))}

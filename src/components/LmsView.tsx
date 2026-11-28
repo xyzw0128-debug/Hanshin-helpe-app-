@@ -94,11 +94,18 @@ type TodoRow =
   | { kind: 'assignment'; item: AssignmentItem; ms: number; active: boolean; done: boolean }
   | { kind: 'lecture'; item: LectureItem; ms: number; active: boolean; done: boolean };
 
-/** 진행 중은 마감 빠른 순, 그 밖(완료·마감 지남)은 그 뒤에 최근 마감 순 */
-function sortRows(rows: TodoRow[]): TodoRow[] {
+/**
+ * 진행 중은 마감 빠른 순, 그 밖(완료·마감 지남)은 그 뒤에 최근 마감 순.
+ * 마감일이 없는 항목(Infinity)은 어느 쪽에서든 맨 아래 (Infinity끼리 빼면 NaN이라 따로 비교)
+ */
+export function sortTodoRows<T extends { active: boolean; ms: number }>(rows: T[]): T[] {
+  const cmp = (x: number, y: number) => (x === y ? 0 : x < y ? -1 : 1);
   return [...rows].sort((a, b) => {
     if (a.active !== b.active) return a.active ? -1 : 1;
-    return a.active ? a.ms - b.ms : b.ms - a.ms;
+    const aNone = !Number.isFinite(a.ms);
+    const bNone = !Number.isFinite(b.ms);
+    if (aNone || bNone) return aNone === bNone ? 0 : aNone ? 1 : -1;
+    return a.active ? cmp(a.ms, b.ms) : cmp(b.ms, a.ms);
   });
 }
 
@@ -133,20 +140,21 @@ export const TodoList: React.FC<{
         out.push({ kind: 'lecture', item: l, ms: parseLectureDeadline(l.periodStr), active: isActiveLecture(l, nowMs), done: l.isAttended });
       }
     }
-    return sortRows(out);
+    return sortTodoRows(out);
   }, [assignments, lectures, sub, nowMs]);
 
   const shown = rows.filter(r => (effective === 'pending' ? r.active : effective === 'done' ? r.done : true));
-  const kindName = sub === 'lectures' ? '온라인 강의' : sub === 'assignments' ? '과제·퀴즈' : '할 일';
+  // 받침에 맞춘 조사: 할 일이 / 과제·퀴즈가 / 온라인 강의가
+  const kindName = sub === 'lectures' ? '온라인 강의가' : sub === 'assignments' ? '과제·퀴즈가' : '할 일이';
   const emptyText = q
     ? '검색 결과가 없어요.'
     : notSynced
     ? 'LMS 동기화를 진행해주세요.'
     : effective === 'pending'
-    ? `남은 ${kindName}이 없어요.`
+    ? `남은 ${kindName} 없어요.`
     : effective === 'done'
-    ? `완료한 ${kindName}이 없어요.`
-    : `${kindName}이 없어요.`;
+    ? `완료한 ${kindName} 없어요.`
+    : `${kindName} 없어요.`;
 
   return (
     <div className="space-y-2.5">

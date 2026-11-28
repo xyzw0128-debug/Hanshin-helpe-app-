@@ -45,6 +45,34 @@ export function nextNavHistory(history: ViewState[], cur: ViewState, next: ViewS
   return [...history.filter(v => !sameView(v, cur) && !sameView(v, next)), cur].slice(-MAX_NAV_HISTORY);
 }
 
+/**
+ * 탭 안에서 한 단계 위(과목 상세 → 과목 목록, 학사 하위 화면 → 허브)로 갈 때의 기록.
+ * 지금 화면을 기록에 넣지 않고(위로 간 뒤 뒤로가기가 방금 닫은 화면을 다시 열지 않게) 기록 끝의 위 화면도 꺼냄
+ */
+export function upNavHistory(history: ViewState[], cur: ViewState, up: ViewState): ViewState[] {
+  const rest = history.filter(v => !sameView(v, cur));
+  return rest.length > 0 && sameView(rest[rest.length - 1], up) ? rest.slice(0, -1) : rest;
+}
+
+/** 탭 안의 위 화면. 이미 그 탭의 맨 위(루트)면 null */
+export function parentView(v: ViewState): ViewState | null {
+  if (v.tab === 'classes' && v.courseId) return { ...v, courseId: null };
+  if (v.tab === 'academics' && v.academic !== 'hub') return { ...v, academic: 'hub' };
+  return null;
+}
+
+/**
+ * 뒤로가기로 기록의 화면(prev)에 돌아갈 때: 그 탭에 보이는 하위 상태만 되돌리고
+ * 다른 탭의 하위 상태(각 탭이 기억하는 화면)는 지금 값을 유지
+ */
+export function restoreView(cur: ViewState, prev: ViewState): ViewState {
+  const next: ViewState = { ...cur, tab: prev.tab };
+  if (prev.tab === 'todo') next.todoSub = prev.todoSub;
+  if (prev.tab === 'classes') Object.assign(next, { classesSub: prev.classesSub, courseId: prev.courseId });
+  if (prev.tab === 'academics') next.academic = prev.academic;
+  return next;
+}
+
 /** 알림·위젯이 열 화면. item은 그 화면에서 바로 열 항목 종류 */
 export interface ResolvedOpenTarget {
   view: Partial<ViewState> & { tab: MainTab };
@@ -61,7 +89,7 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   // 옛 홈페이지 새 글 알림은 home + itemId "hp_<게시판>_<글번호>"로 왔음 → 학교 공지
   if (tab === 'home' && itemId && itemId.startsWith('hp_')) [tab, sub] = ['news', 'school'];
   if (tab === 'home') return { view: { tab: 'home' } };
-  if (tab === 'todo' && !sub) return { view: { tab: 'todo', todoSub: 'all' } };
+  if (tab === 'todo' && (!sub || sub === 'all')) return { view: { tab: 'todo', todoSub: 'all' } };
   if (tab === 'news' && !sub) return { view: { tab: 'news' } };
   if ((tab === 'todo' || tab === 'lms') && (sub === 'assignments' || sub === 'lectures')) {
     return { view: { tab: 'todo', todoSub: sub }, ...(sub === 'assignments' && itemId ? { item: 'assignment' } : {}) };

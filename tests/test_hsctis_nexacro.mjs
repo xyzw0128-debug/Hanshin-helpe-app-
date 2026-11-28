@@ -2552,6 +2552,16 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   h = nextNavHistory(h, v('todo', 'lectures'), v('news', 'lectures'));
   assert.deepStrictEqual(h.map(x => x.tab), ['home', 'todo', 'todo'], '소식은 한 번만');
 
+  // 탭 안에서 위로: 과목 상세를 닫은 뒤 뒤로가기가 그 상세를 다시 열지 않음
+  const { upNavHistory, parentView, restoreView } = await import('../src/utils/navHistory.ts');
+  const tt = v('classes', 'all', 'grades', 'timetable');
+  assert.deepStrictEqual(parentView(detail), courses);
+  assert.strictEqual(parentView(courses), null, '과목 목록은 수업 탭의 루트');
+  assert.deepStrictEqual(upNavHistory([v('home'), tt, courses], detail, courses), [v('home'), tt], '기록 끝의 과목 목록을 꺼냄');
+  assert.deepStrictEqual(upNavHistory([v('home')], detail, courses), [v('home')], '홈을 거쳐 왔으면 기록 그대로');
+  // 뒤로가기는 돌아갈 탭의 화면만 되돌리고 다른 탭이 기억하는 과목 상세는 유지
+  assert.deepStrictEqual(restoreView(v('news', 'all', 'grades', 'courses', 'C1'), v('todo', 'lectures')), v('todo', 'lectures', 'grades', 'courses', 'C1'));
+
   // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/ia-redesign.md 4.1)
   const rt = resolveOpenTarget;
   assert.deepStrictEqual(rt('todo:assignments', 'a1'), { view: { tab: 'todo', todoSub: 'assignments' }, item: 'assignment' });
@@ -2596,7 +2606,13 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(backNav.canGoBack(), false, '홈에서는 네이티브가 두 번 눌러 종료');
 
   // LMS 검색: 띄어 쓴 낱말이 모두 제목·과목명에 있으면 일치 (대소문자·띄어쓰기 무시)
-  const { matchesQuery } = await import('../src/components/LmsView.tsx');
+  const { matchesQuery, sortTodoRows } = await import('../src/components/LmsView.tsx');
+  // 할 일 정렬: 진행 중 마감 빠른 순 → 지난 항목 최근 순, 마감 없는 항목은 각 묶음 맨 아래
+  const row = (id, active, ms) => ({ id, active, ms });
+  assert.deepStrictEqual(
+    sortTodoRows([row('p1', false, 10), row('n1', true, Infinity), row('a2', true, 20), row('pn', false, Infinity), row('a1', true, 5), row('n2', true, NaN), row('p2', false, 30)]).map(r => r.id),
+    ['a1', 'a2', 'n1', 'n2', 'p2', 'p1', 'pn']
+  );
   const it = { title: 'Python 프로그래밍 과제 2', courseNm: '컴퓨터 개론' };
   assert.ok(matchesQuery(it, 'python 과제'));
   assert.ok(matchesQuery(it, '컴퓨터개론'), '과목명 띄어쓰기 무시');
