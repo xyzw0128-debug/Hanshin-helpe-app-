@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱 아이콘을 길게 누르면 나오는 바로가기 (ShortcutActivity) -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="attendance"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_attendance"
+        android:shortcutShortLabel="@string/shortcut_attendance_short"
+        android:shortcutLongLabel="@string/shortcut_attendance_long">
+        <intent
+            android:action="kr.ac.hs.lmsnotifier.shortcut.ATTENDANCE"
+            android:targetPackage="kr.ac.hs.lmsnotifier"
+            android:targetClass="kr.ac.hs.lmsnotifier.ShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="deadlines"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_deadlines"
+        android:shortcutShortLabel="@string/shortcut_deadlines_short"
+        android:shortcutLongLabel="@string/shortcut_deadlines_long">
+        <intent
+            android:action="kr.ac.hs.lmsnotifier.shortcut.DEADLINES"
+            android:targetPackage="kr.ac.hs.lmsnotifier"
+            android:targetClass="kr.ac.hs.lmsnotifier.ShortcutActivity" />
+    </shortcut>
+</shortcuts>

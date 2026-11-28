@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCw, CheckCircle, Search, Settings, X } from 'lucide-react';
+import { RotateCw, CheckCircle, Search, Settings } from 'lucide-react';
 import { AppStateData, AssignmentItem, LectureItem, NoticeItem } from '../types';
 import { SubjectFilter } from './SubjectFilter';
 import { AssignmentCard } from './AssignmentCard';
@@ -249,16 +249,7 @@ export const LMS_SUB_TABS: Array<{ id: LmsSubTab; label: string }> = [
 export const TODO_TABS: TodoSub[] = ['all', 'assignments', 'lectures'];
 export const NEWS_TABS: NewsSub[] = ['notices', 'school', 'schedule'];
 
-const SEARCH_PLACEHOLDER: Record<LmsSubTab, string> = {
-  all: '과제·강의',
-  assignments: '과제·강의',
-  lectures: '과제·강의',
-  notices: '공지',
-  school: '학교 공지',
-  schedule: '일정',
-};
-
-/** 할 일·소식 상단 바: 제목(또는 검색창) · 검색 · 새로고침 · 설정 · 하위 탭(둘 이상일 때) */
+/** 할 일·소식 상단 바: 제목 · 통합 검색 · 새로고침 · 설정 · 하위 탭(둘 이상일 때) */
 export const LmsHeader: React.FC<{
   title: string;
   tabs: LmsSubTab[];
@@ -266,12 +257,11 @@ export const LmsHeader: React.FC<{
   subTab: LmsSubTab;
   onSubTabChange: (sub: LmsSubTab) => void;
   readNoticeIds: Set<string>;
-  query: string | null;
-  onQueryChange: (q: string | null) => void;
+  onOpenSearch: () => void;
   isSyncing: boolean;
   onSync: () => void;
   onOpenSettings: () => void;
-}> = ({ title, tabs, state, subTab, onSubTabChange, readNoticeIds, query, onQueryChange, isSyncing, onSync, onOpenSettings }) => {
+}> = ({ title, tabs, state, subTab, onSubTabChange, readNoticeIds, onOpenSearch, isSyncing, onSync, onOpenSettings }) => {
   const nowMs = useNow().getTime();
   const badgeFor = (id: LmsSubTab): number => {
     if (id === 'all') return badgeFor('assignments') + badgeFor('lectures');
@@ -284,40 +274,8 @@ export const LmsHeader: React.FC<{
 
   return (
     <>
-      {query !== null ? (
-        <div className="flex items-center gap-2 min-h-[60px] py-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              autoFocus
-              type="text"
-              enterKeyHint="search"
-              aria-label={`${title} 검색어`}
-              value={query}
-              onChange={e => onQueryChange(e.target.value)}
-              placeholder={`${SEARCH_PLACEHOLDER[subTab]} 제목이나 과목명`}
-              className="w-full bg-zinc-100 dark:bg-zinc-800 rounded-xl pl-9 pr-9 py-2.5 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-hs-400"
-            />
-            {query.trim() && (
-              <button
-                onClick={() => onQueryChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400"
-                aria-label="검색어 지우기"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-          <button
-            onClick={() => onQueryChange(null)}
-            className="px-1 py-2 text-xs font-bold text-zinc-600 dark:text-zinc-300 whitespace-nowrap"
-          >
-            닫기
-          </button>
-        </div>
-      ) : (
-        <HeaderTitleRow title={title} subtitle={syncLabel ? `${syncLabel} 동기화` : undefined}>
-          <HeaderIconButton label={`${title} 검색`} onClick={() => onQueryChange('')}>
+      <HeaderTitleRow title={title} subtitle={syncLabel ? `${syncLabel} 동기화` : undefined}>
+          <HeaderIconButton label="통합 검색" onClick={onOpenSearch}>
             <Search className="w-5 h-5" />
           </HeaderIconButton>
           <HeaderIconButton label="LMS 새로고침" onClick={onSync} disabled={isSyncing}>
@@ -326,8 +284,7 @@ export const LmsHeader: React.FC<{
           <HeaderIconButton label="설정" onClick={onOpenSettings}>
             <Settings className="w-5 h-5" />
           </HeaderIconButton>
-        </HeaderTitleRow>
-      )}
+      </HeaderTitleRow>
       {tabs.length > 1 && (
         <HeaderTabs
           tabs={LMS_SUB_TABS.filter(t => tabs.includes(t.id)).map(t => ({ ...t, badge: badgeFor(t.id) }))}

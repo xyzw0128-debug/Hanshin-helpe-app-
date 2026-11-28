@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw, RotateCw, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw, RotateCw, Search, Settings } from 'lucide-react';
 import { AcademicData, AppStateData, AssignmentItem, Course, NoticeItem } from '../types';
 import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
 import { EmptyBox, NoticeList, TodoList } from './LmsView';
@@ -49,6 +49,7 @@ export const ClassesHeader: React.FC<{
   isSyncing: boolean;
   onSync: () => void;
   onOpenSettings: () => void;
+  onOpenSearch: () => void;
   readNoticeIds: Set<string>;
 }> = props => {
   const { state, section, courseId, course } = props;
@@ -95,6 +96,9 @@ export const ClassesHeader: React.FC<{
   return (
     <>
       <HeaderTitleRow title="수업" subtitle={subtitle}>
+        <HeaderIconButton label="통합 검색" onClick={props.onOpenSearch}>
+          <Search className="w-5 h-5" />
+        </HeaderIconButton>
         {isTimetable ? (
           <HeaderIconButton label="시간표 새로고침" onClick={props.onRefreshAcademic} disabled={props.isAcademicLoading}>
             <RefreshCw className={`w-5 h-5 ${props.isAcademicLoading ? 'animate-spin' : ''}`} />

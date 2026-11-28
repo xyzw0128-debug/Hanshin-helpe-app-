@@ -9,6 +9,8 @@ interface OnboardingViewProps {
   initialRememberId?: boolean;
   /** 로그인 화면으로 돌아온 이유 (예: 저장된 비밀번호가 틀림) */
   notice?: string | null;
+  /** 로그인 없이 학교 소식(홈페이지 공지·학사일정) 보기 (docs/ia-redesign.md 2.2) */
+  onBrowseNews?: () => void;
 }
 
 export const OnboardingView: React.FC<OnboardingViewProps> = ({
@@ -17,6 +19,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   initialUserId = '',
   initialRememberId = true,
   notice,
+  onBrowseNews,
 }) => {
   // 배포 앱: Gemini 키 입력·로그인 옵션 숨김 (자동 로그인·아이디 저장은 항상 켜짐)
   const release = isReleaseBuild();
@@ -214,6 +217,16 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             <span>로그인 및 시작하기</span>
           )}
         </button>
+
+        {onBrowseNews && (
+          <button
+            type="button"
+            onClick={onBrowseNews}
+            className="w-full py-3 text-xs font-bold text-hs-700 dark:text-hs-300 bg-hs-50 dark:bg-hs-950/60 rounded-xl"
+          >
+            로그인 없이 학교 소식 보기
+          </button>
+        )}
 
         <p className="text-xs text-center text-zinc-400">
           * 입력하신 계정 정보는 외부 서버에 전송되지 않으며 기기 내부에만 안전하게 암호화 보관됩니다.

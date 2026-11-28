@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, Eye, EyeOff, RefreshCw, Settings } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Eye, EyeOff, RefreshCw, Search, Settings } from 'lucide-react';
 import { AcademicData } from '../types';
 import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
 import { checkAcademicWarnings, findRetakeCandidates } from '../utils/gradeChecks';
@@ -100,10 +100,14 @@ export const AcademicHubHeader: React.FC<{
   canHide: boolean;
   onToggleHidden: () => void;
   onOpenSettings: () => void;
-}> = ({ screen, onBack, academicData, isLoading, onRefresh, hidden, canHide, onToggleHidden, onOpenSettings }) => {
+  onOpenSearch: () => void;
+}> = ({ screen, onBack, academicData, isLoading, onRefresh, hidden, canHide, onToggleHidden, onOpenSettings, onOpenSearch }) => {
   const label = ACADEMIC_SCREENS.find(s => s.id === screen)?.label;
   const buttons = (
     <>
+      <HeaderIconButton label="통합 검색" onClick={onOpenSearch}>
+        <Search className="w-5 h-5" />
+      </HeaderIconButton>
       {canHide && (
         <HeaderIconButton label={hidden ? '학사 정보 보기' : '학사 정보 가리기'} onClick={onToggleHidden} active={!hidden}>
           {hidden ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}

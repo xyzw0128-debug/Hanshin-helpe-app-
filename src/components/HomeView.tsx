@@ -11,6 +11,7 @@ import {
   Award,
   SlidersHorizontal,
   Settings,
+  Search,
 } from 'lucide-react';
 import { AppStateData, AssignmentItem, HomeCardSetting, NoticeItem } from '../types';
 import { CampusQuickHub } from './CampusQuickHub';
@@ -64,7 +65,8 @@ export const HomeHeader: React.FC<{
   isSyncing: boolean;
   onSync: () => void;
   onOpenSettings: () => void;
-}> = ({ displayName, lastSyncTime, lastSyncAt, isSyncing, onSync, onOpenSettings }) => {
+  onOpenSearch: () => void;
+}> = ({ displayName, lastSyncTime, lastSyncAt, isSyncing, onSync, onOpenSettings, onOpenSearch }) => {
   const now = useNow();
   return (
     <HeaderTitleRow title={`${displayName}님, 안녕하세요`} subtitle={formatTodayLabel(now)}>
@@ -77,7 +79,10 @@ export const HomeHeader: React.FC<{
         <RotateCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
         {(lastSyncAt ? formatSyncTime(lastSyncAt, now) : lastSyncTime) || '동기화'}
       </button>
-      <HeaderIconButton label="설정" onClick={onOpenSettings}>
+      <HeaderIconButton label="통합 검색" onClick={onOpenSearch}>
+        <Search className="w-5 h-5" />
+      </HeaderIconButton>
+            <HeaderIconButton label="설정" onClick={onOpenSettings}>
         <Settings className="w-5 h-5" />
       </HeaderIconButton>
     </HeaderTitleRow>

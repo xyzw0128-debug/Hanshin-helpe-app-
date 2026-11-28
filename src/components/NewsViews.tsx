@@ -33,9 +33,9 @@ export const SchoolNoticeList: React.FC<{
   board: string | 'all';
   onBoardChange: (b: string | 'all') => void;
   query?: string;
-  /** 새 글 알림을 켠 게시판 (기본 없음) */
-  alertBoards: string[];
-  onToggleAlert: (boardId: string, on: boolean) => void;
+  /** 새 글 알림을 켠 게시판 (기본 없음). 없으면(로그인 전 보기) 종 버튼을 숨김 */
+  alertBoards?: string[];
+  onToggleAlert?: (boardId: string, on: boolean) => void;
 }> = ({ homepage, board, onBoardChange, query, alertBoards, onToggleAlert }) => {
   const q = (query || '').trim();
   const list = useMemo(() => mergeSchoolNotices(homepage, board), [homepage, board]);
@@ -53,7 +53,7 @@ export const SchoolNoticeList: React.FC<{
         />
       </div>
       {/* 게시판별 새 글 알림 (기본 꺼짐, docs/ia-redesign.md 결정 5) */}
-      {board === 'all' ? (
+      {!alertBoards || !onToggleAlert ? null : board === 'all' ? (
         <p className="px-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
           새 글 알림:{' '}
           {alertBoards.length === 0

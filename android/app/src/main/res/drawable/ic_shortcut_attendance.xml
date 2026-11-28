@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 런처 바로가기: 전자출결 (원 안 체크 표시) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:fillColor="#FF5B3F86" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M20.5,30.6L13.9,24l-2.1,2.1 8.7,8.7 16.7,-16.7 -2.1,-2.1z" />
+</vector>
