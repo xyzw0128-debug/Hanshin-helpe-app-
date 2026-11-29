@@ -25,21 +25,21 @@ const SubjectFilterInner: React.FC<SubjectFilterProps> = ({ subjects, selectedSu
 
   return (
     <div className="relative flex items-center justify-between gap-2 px-1">
-      <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400 whitespace-nowrap">과목별 필터</span>
+      <span className="text-label-m text-on-surface-muted whitespace-nowrap">과목별 필터</span>
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`flex items-center gap-0.5 min-w-0 pl-2.5 pr-1.5 py-1 rounded-full border text-xs transition-colors ${
+        className={`flex items-center gap-0.5 min-w-0 h-8 pl-3 pr-2 rounded-full border text-label-m transition-colors ${
           filtered
-            ? 'bg-hs-50 dark:bg-hs-950/60 border-hs-200 dark:border-hs-800 text-hs-700 dark:text-hs-300'
-            : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
+            ? 'bg-primary-container border-primary/30 text-on-primary-container'
+            : 'bg-surface-container border-outline text-on-surface-variant'
         }`}
       >
         <span className="truncate">
           선택: <b>{selectedSubject}</b>
         </span>
-        <ChevronDown className={`w-3.5 h-3.5 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-4 h-4 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
@@ -50,7 +50,7 @@ const SubjectFilterInner: React.FC<SubjectFilterProps> = ({ subjects, selectedSu
           <div
             role="listbox"
             aria-label="과목 선택"
-            className="absolute right-0 top-full mt-1.5 z-30 w-56 max-h-[min(50vh,18rem)] overflow-y-auto overscroll-contain py-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-lg"
+            className="absolute right-0 top-full mt-1.5 z-30 w-56 max-h-[min(50vh,18rem)] overflow-y-auto overscroll-contain py-1 bg-surface-container border border-outline-variant rounded-card shadow-lg"
           >
             {subjects.map(sub => {
               const on = sub === selectedSubject;
@@ -60,14 +60,14 @@ const SubjectFilterInner: React.FC<SubjectFilterProps> = ({ subjects, selectedSu
                   role="option"
                   aria-selected={on}
                   onClick={() => choose(sub)}
-                  className={`w-full flex items-center gap-2 px-3.5 py-2.5 text-left text-xs leading-snug ${
+                  className={`w-full flex items-center gap-2 px-4 min-h-12 py-2 text-left text-body-m ${
                     on
-                      ? 'font-bold text-hs-700 dark:text-hs-300 bg-hs-50/70 dark:bg-hs-950/40'
-                      : 'font-semibold text-zinc-700 dark:text-zinc-200 active:bg-zinc-100 dark:active:bg-zinc-800'
+                      ? 'font-bold text-on-primary-container bg-primary-container'
+                      : 'text-on-surface active:bg-surface-container-high'
                   }`}
                 >
                   <span className="flex-1 break-keep">{sub}</span>
-                  {on && <Check className="w-3.5 h-3.5 flex-shrink-0" />}
+                  {on && <Check className="w-4 h-4 flex-shrink-0" />}
                 </button>
               );
             })}

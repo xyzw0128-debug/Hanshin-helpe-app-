@@ -2,6 +2,7 @@ import React from 'react';
 import { AssignmentItem } from '../types';
 import { Flame } from 'lucide-react';
 import { deadlineStatus } from '../utils/date';
+import { urgencyOf, URGENCY_BADGE, URGENCY_CARD, URGENCY_TEXT } from '../utils/urgency';
 
 interface AssignmentCardProps {
   item: AssignmentItem;
@@ -14,40 +15,23 @@ interface AssignmentCardProps {
 
 const AssignmentCardInner: React.FC<AssignmentCardProps> = ({ item, nowMs, onClick, kindLabel }) => {
   const deadlineMs = item.deadlineDate ? new Date(item.deadlineDate).getTime() : NaN;
-  const { badgeText, badgeType, timeLeftText } = deadlineStatus(deadlineMs, item.isSubmitted, new Date(nowMs));
-  const isUrgent = badgeType === 'urgent';
-  const isWarning = badgeType === 'warning';
-  const isDone = badgeType === 'done';
-
-  const badgeClass = isUrgent
-    ? 'bg-red-600 text-white'
-    : isWarning
-    ? 'bg-amber-500 text-white'
-    : isDone
-    ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
-    : 'bg-zinc-800 text-zinc-200';
-
-  const borderClass = isUrgent
-    ? 'border-2 border-red-500/40'
-    : isDone
-    ? 'border-zinc-200/60 dark:border-zinc-800/60 opacity-80'
-    : 'border-zinc-200 dark:border-zinc-800';
+  const { badgeText, timeLeftText } = deadlineStatus(deadlineMs, item.isSubmitted, new Date(nowMs));
+  const u = urgencyOf(deadlineMs, item.isSubmitted, nowMs);
+  const isDone = u === 'done';
 
   return (
     <div
       onClick={onClick}
-      className={`bg-white dark:bg-zinc-900 ${borderClass} p-4 rounded-2xl shadow-sm space-y-2 cursor-pointer active:scale-[0.99] transition-transform`}
+      className={`bg-surface-container ${URGENCY_CARD[u]} ${isDone ? 'opacity-80' : ''} p-4 rounded-card shadow-sm space-y-2 cursor-pointer active:scale-[0.99] transition-transform`}
     >
       <div className="flex items-center justify-between">
-        <span className={`px-2.5 py-1 text-xs font-black rounded-lg ${badgeClass} shadow-sm flex items-center gap-1`}>
-          {isUrgent && <Flame className="w-3 h-3" />}
+        <span className={`px-2 py-1 text-label-m font-bold rounded-chip ${URGENCY_BADGE[u]} flex items-center gap-1`}>
+          {u === 'urgent' && <Flame className="w-3.5 h-3.5" />}
           {badgeText}
         </span>
         <span
-          className={`text-xs font-bold px-2 py-0.5 rounded-md ${
-            item.isSubmitted
-              ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60'
-              : 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/60'
+          className={`text-label-s px-2 py-1 rounded-chip ${
+            item.isSubmitted ? 'text-done bg-done-container' : 'text-urgent bg-urgent-container'
           }`}
         >
           {item.isSubmitted ? '제출완료' : '미제출'}
@@ -55,22 +39,22 @@ const AssignmentCardInner: React.FC<AssignmentCardProps> = ({ item, nowMs, onCli
       </div>
 
       <div>
-        <span className="text-xs text-hs-700 dark:text-hs-300 font-semibold">
+        <span className="text-label-m text-on-surface-muted">
           {kindLabel && (
-            <span className="mr-1.5 px-1.5 py-px rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-bold text-zinc-500 dark:text-zinc-400 align-[1px]">
+            <span className="mr-1.5 px-1.5 py-px rounded-chip bg-surface-container-high text-label-s text-on-surface-variant">
               {kindLabel}
             </span>
           )}
           {item.courseNm}
         </span>
-        <h4 className="text-sm font-bold text-zinc-900 dark:text-white leading-snug mt-0.5">{item.title}</h4>
+        <h4 className={`text-body-m font-bold mt-1 ${isDone ? 'text-on-surface-muted' : 'text-on-surface'}`}>{item.title}</h4>
       </div>
 
-      <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center justify-between pt-2 border-t border-zinc-100 dark:border-zinc-800">
+      <div className="text-label-m text-on-surface-muted flex items-center justify-between pt-2 border-t border-outline-variant">
         <span>
-          남은 시간: <b className={!item.isSubmitted && isUrgent ? 'text-red-600 dark:text-red-400' : 'text-zinc-700 dark:text-zinc-300'}>{timeLeftText}</b>
+          남은 시간: <b className={URGENCY_TEXT[u]}>{timeLeftText}</b>
         </span>
-        <span className="font-medium text-zinc-400">터치 시 상세 정보 ›</span>
+        <span>터치 시 상세 정보 ›</span>
       </div>
     </div>
   );

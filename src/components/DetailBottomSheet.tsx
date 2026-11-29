@@ -5,6 +5,7 @@ import { LMS_BASE } from '../services/lmsAuth';
 import { addDeadlineToCalendar } from '../services/appShell';
 import { useNow } from '../hooks/useNow';
 import { deadlineStatus } from '../utils/date';
+import { urgencyOf, URGENCY_TEXT } from '../utils/urgency';
 import { isQuizItem } from '../utils/lmsItems';
 
 interface DetailBottomSheetProps {
@@ -66,55 +67,57 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
       />
 
       <div
-        className={`bottom-sheet absolute inset-x-0 bottom-0 max-h-[85%] bg-white dark:bg-zinc-900 border-t-2 border-hs-700 dark:border-hs-500 rounded-t-[32px] shadow-2xl z-40 flex flex-col p-5 overflow-hidden ${
+        className={`bottom-sheet absolute inset-x-0 bottom-0 max-h-[85%] bg-surface-container rounded-t-sheet shadow-2xl z-40 flex flex-col p-5 overflow-hidden ${
           isOpen ? '' : 'closed'
         }`}
         style={isOpen && isDragging ? { transform: `translateY(${dragY}px)` } : undefined}
       >
         <div
-          className="w-12 h-1.5 bg-hs-200 dark:bg-hs-800 rounded-full mx-auto mb-4 cursor-pointer"
+          className="-mt-3 mb-2 py-3 cursor-pointer"
           onClick={onClose}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-        />
+        >
+          <div className="w-8 h-1 bg-outline rounded-full mx-auto" />
+        </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar space-y-3.5 pb-4">
           {assignment && (
             <>
               <div className="flex items-center justify-between">
                 <span
-                  className={`px-2 py-0.5 text-xs font-bold rounded-md ${
-                    assignment.isSubmitted ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'
+                  className={`px-2 py-1 text-label-s rounded-chip ${
+                    assignment.isSubmitted ? 'bg-done-container text-done' : 'bg-urgent-container text-urgent'
                   }`}
                 >
                   {statusLabel}
                 </span>
-                <span className="text-xs font-bold text-hs-700 dark:text-hs-300">{assignment.courseNm}</span>
+                <span className="text-label-m text-on-surface-muted">{assignment.courseNm}</span>
               </div>
 
-              <h3 className="text-base font-black text-zinc-900 dark:text-white leading-snug">{assignment.title}</h3>
+              <h3 className="text-title-m text-on-surface">{assignment.title}</h3>
 
-              <div className="text-xs text-zinc-500 space-y-1 bg-zinc-50 dark:bg-zinc-950 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
+              <div className="text-body-s text-on-surface-muted space-y-1.5 bg-surface-container-high p-3 rounded-control">
                 <div className="flex justify-between">
                   <span>마감 기한</span>
-                  <b className="text-zinc-800 dark:text-zinc-200">{assignment.deadlineStr}</b>
+                  <b className="text-on-surface font-semibold">{assignment.deadlineStr}</b>
                 </div>
                 <div className="flex justify-between">
                   <span>남은 시간</span>
-                  <b className={assignment.isSubmitted ? 'text-zinc-700' : 'text-red-600 dark:text-red-400'}>
+                  <b className={URGENCY_TEXT[urgencyOf(deadlineMs, assignment.isSubmitted, now.getTime())]}>
                     {timeLeftText}
                   </b>
                 </div>
                 <div className="flex justify-between">
                   <span>배점</span>
-                  <b className="text-zinc-800 dark:text-zinc-200">{assignment.scoreText}</b>
+                  <b className="text-on-surface font-semibold">{assignment.scoreText}</b>
                 </div>
               </div>
 
               <div>
-                <h4 className="text-xs font-bold text-hs-700 dark:text-hs-300 mb-1">상세 내용</h4>
-                <div className="text-xs text-zinc-600 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-950 p-3.5 rounded-xl border border-zinc-100 dark:border-zinc-800 whitespace-pre-line leading-relaxed">
+                <h4 className="text-label-m text-on-surface-muted mb-1">상세 내용</h4>
+                <div className="text-body-m text-on-surface bg-surface-container-high p-3.5 rounded-control whitespace-pre-line">
                   {assignment.description || '상세 지침이 없습니다.'}
                 </div>
               </div>
@@ -125,47 +128,47 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
             <>
               <div className="flex items-center justify-between">
                 <span
-                  className={`px-2 py-0.5 text-xs font-bold rounded-md ${
-                    notice.isUrgent ? 'bg-red-600 text-white' : 'bg-zinc-100 text-zinc-700'
+                  className={`px-2 py-1 text-label-s rounded-chip ${
+                    notice.isUrgent ? 'bg-urgent text-on-urgent' : 'bg-surface-container-high text-on-surface-variant'
                   }`}
                 >
                   {notice.isUrgent ? '🚨 긴급 공지' : '공지 전문'}
                 </span>
-                <span className="text-xs font-bold text-hs-700 dark:text-hs-300">{notice.courseNm}</span>
+                <span className="text-label-m text-on-surface-muted">{notice.courseNm}</span>
               </div>
 
-              <h3 className="text-base font-black text-zinc-900 dark:text-white leading-snug">{notice.title}</h3>
+              <h3 className="text-title-m text-on-surface">{notice.title}</h3>
 
-              <div className="text-xs text-zinc-500 space-y-1 bg-zinc-50 dark:bg-zinc-950 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
+              <div className="text-body-s text-on-surface-muted space-y-1.5 bg-surface-container-high p-3 rounded-control">
                 <div className="flex justify-between">
                   <span>등록일</span>
-                  <b className="text-zinc-800 dark:text-zinc-200">{notice.dateStr || '최근'}</b>
+                  <b className="text-on-surface font-semibold">{notice.dateStr || '최근'}</b>
                 </div>
                 {notice.author && (
                   <div className="flex justify-between">
                     <span>작성자</span>
-                    <b className="text-zinc-800 dark:text-zinc-200">{notice.author}</b>
+                    <b className="text-on-surface font-semibold">{notice.author}</b>
                   </div>
                 )}
               </div>
 
               <div>
-                <h4 className="text-xs font-bold text-hs-700 dark:text-hs-300 mb-1">공지 본문</h4>
-                <div className="text-xs text-zinc-700 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-950 p-3.5 rounded-xl border border-zinc-100 dark:border-zinc-800 whitespace-pre-line leading-relaxed">
+                <h4 className="text-label-m text-on-surface-muted mb-1">공지 본문</h4>
+                <div className="text-body-m text-on-surface bg-surface-container-high p-3.5 rounded-control whitespace-pre-line">
                   {notice.fullBody}
                 </div>
               </div>
 
               {notice.attachments && notice.attachments.length > 0 && (
                 <div className="space-y-1">
-                  <h4 className="text-xs font-bold text-hs-700 dark:text-hs-300">첨부파일</h4>
+                  <h4 className="text-label-m text-on-surface-muted">첨부파일</h4>
                   {notice.attachments.map((file, i) => (
                     <div
                       key={i}
-                      className="p-2.5 bg-hs-50 dark:bg-hs-950/60 rounded-xl flex items-center justify-between text-xs"
+                      className="p-3 bg-surface-container-high rounded-control flex items-center justify-between text-body-s"
                     >
-                      <span className="truncate text-hs-800 dark:text-hs-200 flex items-center gap-1.5">
-                        <Paperclip className="w-3.5 h-3.5 text-hs-600 dark:text-hs-400" />
+                      <span className="truncate text-on-surface flex items-center gap-1.5">
+                        <Paperclip className="w-4 h-4 text-on-surface-muted" />
                         {file}
                       </span>
                     </div>
@@ -176,14 +179,14 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
           )}
         </div>
 
-        <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex gap-2">
+        <div className="pt-3 border-t border-outline-variant flex gap-2">
           <a
             href={LMS_BASE}
             target="_blank"
             rel="noreferrer"
-            className="flex-1 py-3 bg-hs-700 hover:bg-hs-800 dark:bg-hs-500 text-white text-center font-bold text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-12 bg-primary hover:bg-primary/90 text-on-primary text-center font-bold text-body-m rounded-control flex items-center justify-center gap-1.5"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
+            <ExternalLink className="w-4 h-4" />
             LMS에서 확인하기
           </a>
           {canAddCalendar && (
@@ -196,16 +199,16 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
                   deadlineStr: assignment!.deadlineStr,
                 }).catch(e => alert(e?.message || '캘린더를 열 수 없습니다.'))
               }
-              className="px-3.5 py-3 bg-hs-50 dark:bg-hs-950/60 text-hs-700 dark:text-hs-300 font-bold text-xs rounded-xl flex items-center gap-1"
+              className="px-3.5 min-h-12 bg-primary-container text-on-primary-container font-bold text-body-m rounded-control flex items-center gap-1"
               aria-label="캘린더에 추가"
             >
-              <CalendarPlus className="w-3.5 h-3.5" />
+              <CalendarPlus className="w-4 h-4" />
               캘린더
             </button>
           )}
           <button
             onClick={onClose}
-            className="px-5 py-3 bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold text-xs rounded-xl"
+            className="px-5 min-h-12 bg-surface-container-high text-on-surface-variant font-bold text-body-m rounded-control"
           >
             닫기
           </button>

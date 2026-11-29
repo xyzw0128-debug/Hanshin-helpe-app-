@@ -13,9 +13,9 @@ export const HeaderTitleRow: React.FC<{
 }> = ({ title, subtitle, children }) => (
   <div className="flex items-center gap-2 min-h-[60px] py-2">
     <div className="flex-1 min-w-0">
-      <h1 className="text-lg font-black text-zinc-900 dark:text-white tracking-tight truncate">{title}</h1>
+      <h1 className="text-title-l font-black text-on-surface tracking-tight truncate">{title}</h1>
       {subtitle && (
-        <p className="text-[11px] leading-4 font-semibold text-zinc-500 dark:text-zinc-400 truncate">{subtitle}</p>
+        <p className="text-label-m text-on-surface-muted truncate">{subtitle}</p>
       )}
     </div>
     {children && <div className="flex items-center -mr-1.5">{children}</div>}
@@ -33,8 +33,8 @@ export const HeaderIconButton: React.FC<{
     onClick={onClick}
     disabled={disabled}
     aria-label={label}
-    className={`p-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 ${
-      active ? 'text-hs-700 dark:text-hs-300' : 'text-zinc-500 dark:text-zinc-400'
+    className={`min-w-12 min-h-12 flex items-center justify-center rounded-full hover:bg-surface-container-high disabled:opacity-60 ${
+      active ? 'text-primary' : 'text-on-surface-muted'
     }`}
   >
     {children}
@@ -68,17 +68,17 @@ export function HeaderTabs<T extends string>({
             role="tab"
             aria-selected={on}
             onClick={() => onChange(t.id)}
-            className={`relative flex-1 flex items-center justify-center gap-1 pt-1.5 pb-2.5 text-xs whitespace-nowrap transition-colors ${
-              on ? 'font-black text-hs-700 dark:text-hs-300' : 'font-bold text-zinc-500 dark:text-zinc-400'
+            className={`relative flex-1 flex items-center justify-center gap-1 min-h-12 text-body-s whitespace-nowrap transition-colors ${
+              on ? 'font-bold text-primary' : 'font-semibold text-on-surface-muted'
             }`}
           >
             {t.label}
             {!!t.badge && (
-              <span className="min-w-[16px] px-1 rounded-full bg-hs-700 dark:bg-hs-500 text-white text-[9px] font-black leading-[15px] text-center">
+              <span className="min-w-[18px] px-1 rounded-full bg-primary text-on-primary text-label-s leading-[18px] text-center">
                 {t.badge > 99 ? '99+' : t.badge}
               </span>
             )}
-            {on && <span className="absolute bottom-0 inset-x-3 h-[3px] rounded-t-full bg-hs-700 dark:bg-hs-400" />}
+            {on && <span className="absolute bottom-0 inset-x-3 h-[3px] rounded-t-full bg-primary" />}
           </button>
         );
       })}

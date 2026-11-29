@@ -27,7 +27,8 @@ export const THEME_COLORS: ThemeColor[] = [
   {
     id: 'violet',
     name: '보라',
-    colors: scale(['#F8F5FB', '#F0EAF6', '#E2D9EC', '#CBBFD9', '#9C8EAF', '#7A6C8C', '#5E516F', '#463B55', '#2A2036', '#181220', '#0E0A12']),
+    // 500은 흐린 글자(on-surface-muted)가 배경 위 4.5:1 을 넘도록 이전 #7A6C8C 에서 조금 진하게
+    colors: scale(['#F8F5FB', '#F0EAF6', '#E2D9EC', '#CBBFD9', '#9C8EAF', '#786A8A', '#5E516F', '#463B55', '#2A2036', '#181220', '#0E0A12']),
   },
   {
     id: 'neutral',
