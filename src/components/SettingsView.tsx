@@ -1,7 +1,9 @@
 import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { SCHEDULE_CATEGORIES } from '../utils/schedule';
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw, ChevronRight, CheckCircle2, AlertCircle, LogOut, Check } from 'lucide-react';
+import { applyThemeColor, loadThemeColor, saveThemeColor, THEME_COLORS } from '../utils/themeColor';
+import { clearCustomGray } from '../utils/designLab';
 import { StudentProfile, UserConfig } from '../types';
 import { NotificationService, isValidDiscordWebhookUrl } from '../services/notifications';
 import { getBackgroundSyncStatus, BackgroundSyncStatus } from '../services/backgroundSync';
@@ -55,6 +57,8 @@ interface SettingsViewProps {
   /** 계정·앱 정보 (예전 전체메뉴에 있던 것) */
   profile: StudentProfile;
   onOpenAppInfo: () => void;
+  /** 디자인 실험 (임시: 회색·모서리 고르기, 값을 확정하면 지움) */
+  onOpenDesignLab: () => void;
   onLogout: () => void;
 }
 
@@ -119,6 +123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenHomeEdit,
   profile,
   onOpenAppInfo,
+  onOpenDesignLab,
   onLogout,
 }) => {
   const release = isReleaseBuild();
@@ -165,6 +170,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const bgOn = config.backgroundSyncEnabled !== false;
   const autoLoginOn = config.autoLogin !== false;
   const themeMode = config.themeMode || 'system';
+  const [themeColor, setThemeColor] = useState(loadThemeColor);
+  const pickThemeColor = (id: string) => {
+    setThemeColor(id);
+    saveThemeColor(id);
+    clearCustomGray(); // 디자인 실험에서 덮어쓴 회색이 있으면 버리고 고른 테마 색으로
+    applyThemeColor(id);
+  };
   const accountChanged = userId.trim() !== config.userId || userPw !== config.userPw;
 
   const handleTestWebhook = async () => {
@@ -376,6 +388,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ))}
           </div>
         </div>
+        <div className="px-4 py-3">
+          <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">테마 색</div>
+          <div className="flex justify-between mt-3">
+            {THEME_COLORS.map(t => {
+              const selected = themeColor === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => pickThemeColor(t.id)}
+                  className="flex flex-col items-center gap-1.5 min-w-12"
+                  aria-pressed={selected}
+                >
+                  <span
+                    className={`relative w-11 h-11 rounded-full overflow-hidden flex ${
+                      selected ? 'ring-2 ring-hs-700 dark:ring-hs-300 ring-offset-2 ring-offset-white dark:ring-offset-zinc-900' : 'ring-1 ring-black/10 dark:ring-white/15'
+                    }`}
+                  >
+                    {/* 밝은 배경 · 중간 글자 · 어두운 배경 단계를 한 원에 */}
+                    <span className="flex-1" style={{ backgroundColor: t.colors['100'] }} />
+                    <span className="flex-1" style={{ backgroundColor: t.colors['500'] }} />
+                    <span className="flex-1" style={{ backgroundColor: t.colors['900'] }} />
+                    {selected && (
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <Check className="w-5 h-5 text-white drop-shadow" />
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={`text-xs ${selected ? 'font-bold text-hs-700 dark:text-hs-300' : 'font-medium text-zinc-500 dark:text-zinc-400'}`}
+                  >
+                    {t.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <ToggleRow
           title="학사 정보 가리기"
           description="학사 탭의 성적·학적·등록금 등을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
@@ -499,6 +548,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">앱 정보</span>
           <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
         </button>
+        {!release && (
+          <button onClick={onOpenDesignLab} className="w-full flex items-center justify-between px-4 py-3 text-left">
+            <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">디자인 실험 (개발용)</span>
+            <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
+          </button>
+        )}
         <button
           onClick={onLogout}
           className="w-full flex items-center gap-1.5 px-4 py-3 text-left text-sm font-semibold text-red-600 dark:text-red-400"
