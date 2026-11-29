@@ -13,14 +13,30 @@ export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
 /**
  * 받아 오는 게시판 (소식 > 학교 공지 칩 순서): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
  * 새 글 알림은 학생이 게시판별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐 — docs/ia-redesign.md 결정 5)
+ * menuId: 홈페이지에서 그 게시판이 들어 있는 화면(/kor/{menuId}/subview.do). 2026-11 `artclList.do?layout=unknown`의 302로 확인
  */
-export const HOMEPAGE_BOARDS: { id: string; name: string }[] = [
-  { id: '24', name: '일반' },
-  { id: '273', name: '행사' },
-  { id: '274', name: '학사' },
-  { id: '275', name: '장학' },
-  { id: '276', name: '취업' },
+export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = [
+  { id: '24', name: '일반', menuId: '4953' },
+  { id: '273', name: '행사', menuId: '4955' },
+  { id: '274', name: '학사', menuId: '4956' },
+  { id: '275', name: '장학', menuId: '4957' },
+  { id: '276', name: '취업', menuId: '4958' },
 ];
+
+/**
+ * 공지 글을 브라우저로 열 주소. `/bbs/kor/{id}/{no}/artclView.do`는 본문 조각(모바일 viewport 없음)이라
+ * 휴대폰에서 PC 화면처럼 보이고 긴 줄이 잘림 → 홈페이지 목록에서 누를 때와 같은 반응형 화면
+ * `/kor/{menuId}/subview.do?enc=base64("fnct1|@@|" + 인코딩한 글 주소 + "|@@|")`로 연다.
+ * 저장된 공지의 url은 예전 주소일 수 있어 열 때마다 이 함수로 만든다.
+ */
+export function noticeViewUrl(n: { boardId: string; artclNo: string }): string {
+  const path = `/bbs/kor/${n.boardId}/${n.artclNo}/artclView.do`;
+  const menuId = HOMEPAGE_BOARDS.find(b => b.id === n.boardId)?.menuId;
+  // 모르는 게시판: layout=unknown이면 서버가 알맞은 화면으로 302
+  if (!menuId) return `${HOMEPAGE_BASE}${path}?layout=unknown`;
+  const enc = btoa(`fnct1|@@|${encodeURIComponent(`${path}?`)}`);
+  return `${HOMEPAGE_BASE}/kor/${menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
+}
 
 export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const NOTICE_INTERVAL_MS = 2 * 60 * 60 * 1000;
@@ -97,7 +113,7 @@ export function parseBoardList(html: string, boardId: string): HomepageNotice[] 
       author: cell('_artclTdWriter'),
       dateStr: cell('_artclTdRdate'),
       pinned: /_artclNotice/.test(row),
-      url: `${HOMEPAGE_BASE}/bbs/kor/${link[1]}/${link[2]}/artclView.do`,
+      url: noticeViewUrl({ boardId: link[1], artclNo: link[2] }),
     });
   }
   return out;

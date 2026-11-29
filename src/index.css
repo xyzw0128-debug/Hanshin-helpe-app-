@@ -2,6 +2,25 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 디자인 토큰 기본값. 회색은 'R G B' 형식(Tailwind 투명도 표기용).
+   회색은 기본 테마 색(utils/themeColor.ts 의 soft-violet)과 같아야 한다.
+   테마 색 설정과 디자인 실험 화면이 html 요소에 덮어쓴다. */
+:root {
+  --zinc-50: 247 247 249;
+  --zinc-100: 239 239 243;
+  --zinc-200: 226 225 232;
+  --zinc-300: 201 199 209;
+  --zinc-400: 154 151 166;
+  --zinc-500: 110 106 123;
+  --zinc-600: 85 81 95;
+  --zinc-700: 64 60 73;
+  --zinc-800: 40 37 46;
+  --zinc-900: 24 22 28;
+  --zinc-950: 15 14 18;
+  --radius-card: 16px;
+  --radius-control: 12px;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

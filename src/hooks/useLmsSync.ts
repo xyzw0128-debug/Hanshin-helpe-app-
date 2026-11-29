@@ -71,6 +71,8 @@ export type TabType = import('../utils/navHistory').MainTab;
 export interface SyncOptions {
   silent?: boolean;
   forceLogin?: boolean;
+  /** 소식 > 학교 공지·일정에서 새로고침: LMS 완료 문구 대신 홈페이지를 받은 뒤 학교 쪽 문구를 띄움 */
+  schoolView?: boolean;
 }
 
 export function useLmsSync(
@@ -501,7 +503,7 @@ export function useLmsSync(
       setState(updatedState);
       stateRef.current = updatedState;
       await saveAppState(updatedState);
-      if (!silent) showToast('LMS 과제 및 강의 동기화 완료!');
+      if (!silent && !options?.schoolView) showToast('LMS 과제 및 강의 동기화 완료!');
 
       debugLog('sync', 'LMS 동기화 완료', {
         ms: Date.now() - syncStartedAt,
@@ -527,7 +529,10 @@ export function useLmsSync(
       );
 
       // 홈페이지 학사일정·게시판 공지 (로그인 불필요, 기한이 지난 것만 요청). 실패해도 LMS 동기화와 무관
-      refreshHomepage(activeCfg, allAssignments, allLectures).catch(e => console.warn('Homepage sync failed', e));
+      // 소식 > 학교 공지·일정에서 새로고침했으면 홈페이지까지 받은 뒤 학교 쪽 완료 문구
+      refreshHomepage(activeCfg, allAssignments, allLectures)
+        .then(() => !silent && options?.schoolView && showToast('학교 공지·일정 새로고침 완료!'))
+        .catch(e => console.warn('Homepage sync failed', e));
 
       // 4. 백그라운드 비동기 AI 공지 요약 (UI 차단 없음)
       const apiKeyToUse = activeCfg.useGeminiSummary !== false ? activeCfg.geminiApiKey : '';

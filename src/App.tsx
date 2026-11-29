@@ -10,7 +10,7 @@ import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState 
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
 import { useLmsSync, syncDeadlineReminders } from './hooks/useLmsSync';
-import { HOMEPAGE_BOARDS, syncHomepage } from './services/homepageScraper';
+import { HOMEPAGE_BOARDS, noticeViewUrl, syncHomepage } from './services/homepageScraper';
 import {
   configureBackgroundSync,
   restoreLmsSession,
@@ -63,10 +63,14 @@ import { ExitHint } from './components/ExitHint';
 
 // 자주 열지 않는 화면은 처음 열 때 불러옴: 학사(종합정보 통신 코드 포함), 설정·홈 편집·앱 정보, 로그인 화면
 const AcademicView = lazy(() => import('./components/AcademicView').then(m => ({ default: m.AcademicView })));
+const NotificationSettingsView = lazy(() =>
+  import('./components/NotificationSettingsView').then(m => ({ default: m.NotificationSettingsView }))
+);
 const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
 const HomeEditView = lazy(() => import('./components/HomeEditView').then(m => ({ default: m.HomeEditView })));
 const AppInfoView = lazy(() => import('./components/AppInfoView').then(m => ({ default: m.AppInfoView })));
 const LicensesView = lazy(() => import('./components/LicensesView').then(m => ({ default: m.LicensesView })));
+const DesignLabView = lazy(() => import('./components/DesignLabView').then(m => ({ default: m.DesignLabView })));
 const OnboardingView = lazy(() => import('./components/OnboardingView').then(m => ({ default: m.OnboardingView })));
 const loadHsctis = () =>
   Promise.all([import('./services/hsctisAuth'), import('./services/hsctisScraper')]).then(([auth, scraper]) => ({
@@ -80,13 +84,15 @@ const CREDENTIALS_REJECTED_NOTICE =
 export type { MainTab } from './utils/navHistory';
 
 /** 화면 위에 쌓이는 하위 화면 */
-type Subpage = 'settings' | 'homeEdit' | 'appInfo' | 'licenses';
+type Subpage = 'settings' | 'notifications' | 'homeEdit' | 'appInfo' | 'licenses' | 'designLab';
 
 const SUBPAGE_TITLES: Record<Subpage, string> = {
   settings: '설정',
+  notifications: '알림',
   homeEdit: '홈 화면 편집',
   appInfo: '앱 정보',
   licenses: '오픈소스 라이선스',
+  designLab: '디자인 실험 (개발용)',
 };
 
 const EMPTY_STATE: AppStateData = {
@@ -924,7 +930,7 @@ export const App: React.FC = () => {
         // 아직 받지 않은 새 글이면 홈페이지 갱신 뒤 다시 찾음 (아래 state.homepage 효과)
         if (n) {
           pendingOpenItemRef.current = null;
-          openExternal(n.url);
+          openExternal(noticeViewUrl(n));
         }
       }
     } else if (pending.kind === 'schedule') {
@@ -1032,9 +1038,10 @@ export const App: React.FC = () => {
   // ---------- 당겨서 새로고침 (홈·할 일·소식·수업 > 과목) ----------
   // 시간표·학사는 새로고침마다 종합정보 SSO 로그인을 하므로 실수로 당겨 로그인되지 않게 새로고침 버튼으로만
   const isCoursesView = activeTab === 'classes' && classesSub === 'courses';
+  const isSchoolNewsView = activeTab === 'news' && (newsSub === 'school' || newsSub === 'schedule');
   const pullDistance = usePullToRefresh(contentRef, {
     enabled: loggedIn && (activeTab === 'home' || isLmsTab || isCoursesView) && !isSyncing,
-    onRefresh: () => performSync(),
+    onRefresh: () => performSync(undefined, undefined, { schoolView: isSchoolNewsView }),
   });
 
   // ---------- 본문을 좌우로 밀어 하위 탭 넘기기 (할 일·수업·과목 상세) ----------
@@ -1081,7 +1088,7 @@ export const App: React.FC = () => {
   // 로그인 전 학교 소식: 학교 공지 · 일정만 (종 버튼·알림 토글 없음)
   if ((!config.userId || !config.userPw) && guestNews) {
     return (
-      <div className="flex flex-col h-screen max-w-md mx-auto bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden relative">
+      <div className="flex flex-col h-screen max-w-md mx-auto bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-clip relative">
         <header className="flex-shrink-0 px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200/80 dark:border-zinc-800">
           <div className="flex items-center gap-1 min-h-[60px] py-2 -ml-2">
             <button onClick={closeGuestNews} aria-label="로그인 화면으로" className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300">
@@ -1198,7 +1205,7 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col h-screen max-w-md mx-auto bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden relative">
+    <div className="flex flex-col h-screen max-w-md mx-auto bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-clip relative">
       {/* 동기화 진행 표시 (상단 얇은 막대) */}
       {(isSyncing || isAcademicSyncing) && (
         <div className="absolute top-0 inset-x-0 h-0.5 z-40 overflow-hidden bg-hs-100 dark:bg-hs-950">
@@ -1241,7 +1248,7 @@ export const App: React.FC = () => {
             readNoticeIds={readNoticeIdSet}
             onOpenSearch={() => setSearchOpen(true)}
             isSyncing={isSyncing}
-            onSync={() => performSync()}
+            onSync={() => performSync(undefined, undefined, { schoolView: isSchoolNewsView })}
             onOpenSettings={openSettings}
           />
         )}
@@ -1468,19 +1475,25 @@ export const App: React.FC = () => {
               onUpdate={updateConfig}
               onChangeAccount={changeAccount}
               onOpenHomeEdit={() => openSubpage('homeEdit')}
+              onOpenNotifications={() => openSubpage('notifications')}
               profile={profile}
               onOpenAppInfo={() => openSubpage('appInfo')}
+              onOpenDesignLab={() => openSubpage('designLab')}
               onLogout={() => {
                 setSubpages([]);
                 handleLogout();
               }}
             />
           )}
+          {topSubpage === 'notifications' && <NotificationSettingsView config={config} onUpdate={updateConfig} />}
           {topSubpage === 'homeEdit' && (
             <HomeEditView cards={homeCards} onChange={cards => updateConfig({ homeCards: cards })} />
           )}
           {topSubpage === 'appInfo' && <AppInfoView onOpenLicenses={() => openSubpage('licenses')} />}
           {topSubpage === 'licenses' && <LicensesView />}
+          {topSubpage === 'designLab' && (
+            <DesignLabView themeMode={config.themeMode || 'system'} onThemeChange={mode => updateConfig({ themeMode: mode })} />
+          )}
           </Suspense>
         </SubpageLayout>
       )}
@@ -1507,7 +1520,7 @@ export const App: React.FC = () => {
           setSearchOpen(false);
           openNotice(n);
         }}
-        onOpenSchoolNotice={n => openExternal(n.url)}
+        onOpenSchoolNotice={n => openExternal(noticeViewUrl(n))}
         onOpenSchedule={i => {
           setSearchOpen(false);
           setSelectedSchedule(i);

@@ -8,19 +8,11 @@ export default {
   theme: {
     extend: {
       colors: {
-        zinc: {
-          50: '#F8F5FB',
-          100: '#F0EAF6',
-          200: '#E2D9EC',
-          300: '#CBBFD9',
-          400: '#9C8EAF',
-          500: '#7A6C8C',
-          600: '#5E516F',
-          700: '#463B55',
-          800: '#2A2036',
-          900: '#181220',
-          950: '#0E0A12',
-        },
+        // 회색은 CSS 변수(R G B)로: 기본값은 src/index.css, 디자인 실험 화면(utils/designLab.ts)에서 바꿔 볼 수 있음
+        zinc: Object.fromEntries(
+          ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950']
+            .map(s => [s, `rgb(var(--zinc-${s}) / <alpha-value>)`]),
+        ),
         hs: {
           50: '#F6EEFB',
           100: '#EBD9F6',
@@ -34,6 +26,11 @@ export default {
           900: '#36055A',
           950: '#230338',
         },
+      },
+      // 카드(rounded-2xl)와 버튼·입력창(rounded-xl) 모서리도 CSS 변수로
+      borderRadius: {
+        xl: 'var(--radius-control)',
+        '2xl': 'var(--radius-card)',
       },
     },
   },

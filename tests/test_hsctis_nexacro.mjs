@@ -2827,10 +2827,17 @@ console.log('\nTest 46: Homepage schedule & board notices...');
   assert.strictEqual(list.length, 3);
   assert.deepStrictEqual(list[0], {
     boardId: '274', artclNo: '330025', title: '[수업] 공결 신청 안내', author: '홍길동', dateStr: '2026.08.26', pinned: true,
-    url: 'https://www.hs.ac.kr/bbs/kor/274/330025/artclView.do',
+    url: 'https://www.hs.ac.kr/kor/4956/subview.do?enc=Zm5jdDF8QEB8JTJGYmJzJTJGa29yJTJGMjc0JTJGMzMwMDI1JTJGYXJ0Y2xWaWV3LmRvJTNG',
   });
   assert.strictEqual(list[1].title, '[계절학기] 개설 & 폐강 안내');
   assert.ok(!list[1].pinned && !list[1].url.includes('layout'));
+  // 열 주소: 홈페이지 목록에서 누를 때 서버가 보내는 반응형 화면과 같아야 함 (2026-11 artclView.do?layout=unknown의 302 Location)
+  assert.strictEqual(
+    hp.noticeViewUrl({ boardId: '24', artclNo: '338704' }),
+    'https://www.hs.ac.kr/kor/4953/subview.do?enc=Zm5jdDF8QEB8JTJGYmJzJTJGa29yJTJGMjQlMkYzMzg3MDQlMkZhcnRjbFZpZXcuZG8lM0Y%3D'
+  );
+  // 모르는 게시판은 서버가 알맞은 화면으로 보내도록
+  assert.strictEqual(hp.noticeViewUrl({ boardId: '999', artclNo: '1' }), 'https://www.hs.ac.kr/bbs/kor/999/1/artclView.do?layout=unknown');
   assert.deepStrictEqual(hp.parseBoardList('<html></html>', '274'), []);
 
   // 새 글 판단: 기록이 없으면 알리지 않고, 이전 최대 번호보다 큰 글만
@@ -3263,6 +3270,10 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
     const w = gc.checkAcademicWarnings(grades);
     assert.deepStrictEqual([w.warnedTerms, w.consecutive, w.fromServer], [[], 0, true]);
     assert.strictEqual(gc.summarizeSeasonal(grades).totalCredits, 0);
+    // 재수강해서 B+로 올린 Essential English(2024-1 KYC54-C3 C+ '재수강' → 2025-2 KYC54-A1 B+)는 후보가 아님
+    const names = gc.findRetakeCandidates(grades).map(c => c.subjNm);
+    assert.ok(!names.includes('Essential English'), names.join(','));
+    assert.ok(names.includes('기독교와인문학'));
   } else {
     console.log('  (성적 HAR 없음 — 실제 응답 확인 건너뜀)');
   }
@@ -3289,6 +3300,15 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
   assert.deepStrictEqual(rc.find(c => c.subjCode === 'R1'), { subjCode: 'R1', subjNm: '채플', compDiv: '교양필수', credits: 0.5, grade: 'F', term: '2024 2024-1학기', timesTaken: 3, retakesLeft: null });
   assert.strictEqual(rc.find(c => c.subjCode === 'B1').retakesLeft, 2);
   assert.ok(!rc.some(c => c.subjCode === 'D1' || c.subjCode === 'F1'), 'B+ 이상은 대상 아님');
+  // 분반이 다른 같은 과목은 한 과목으로 (C+ → 다른 분반에서 B+)
+  const bySection = { ...summary, semesters: [
+    sem('2024', '2024-1학기', '1', 3, [sub('KYC54-C3', '영어', 'C+'), sub('KY879-B', '인문학', 'C+')]),
+    sem('2025', '2025-2학기', '2', 3, [sub('KYC54-A1', '영어', 'B+')]),
+  ] };
+  assert.deepStrictEqual(gc.findRetakeCandidates(bySection).map(c => c.subjNm), ['인문학']);
+  // 종합정보가 재수강 처리한 기록(retake)은 새 기록과 묶이지 않아도 후보에서 뺌
+  const flagged = { ...summary, semesters: [sem('2024', '2024-1학기', '1', 3, [{ ...sub('X1', '옛과목', 'C+'), retake: true }])] };
+  assert.deepStrictEqual(gc.findRetakeCandidates(flagged), []);
 
   // 학사경고: 서버 열이 없으면 평점(1.50 미만)으로, 계절학기·미확정 학기 제외 → 정규 3학기 연속
   const w = gc.checkAcademicWarnings(summary);
