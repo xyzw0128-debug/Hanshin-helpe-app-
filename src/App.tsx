@@ -1548,27 +1548,32 @@ export const App: React.FC = () => {
       </ScheduleSheet>
 
       {/* 하단 탭 */}
-      <div className="absolute bottom-0 inset-x-0 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur border-t border-zinc-200/80 dark:border-zinc-800 flex items-center justify-around px-2 z-20">
+      {/* 높이 64px, 선택된 탭은 56×32 알약 (docs/design-tokens.md 3.5) */}
+      <div className="absolute bottom-0 inset-x-0 h-16 bg-surface-container/95 backdrop-blur border-t border-outline-variant flex items-stretch justify-around px-1 z-20">
         {tabs.map(t => {
           const active = activeTab === t.id;
           return (
             <button
               key={t.id}
               onClick={() => pressTab(t.id)}
-              className={`relative flex flex-col items-center gap-1 flex-1 py-1 transition-colors ${
-                active ? 'text-hs-700 dark:text-hs-300' : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex flex-col items-center justify-center gap-1 flex-1 transition-colors ${
+                active ? 'text-on-surface' : 'text-on-surface-muted'
               }`}
             >
-              {active && <span className="absolute -top-2 h-0.5 w-8 rounded-full bg-hs-700 dark:bg-hs-400" />}
-              <span className="relative">
-                <t.icon className="w-5 h-5" />
+              <span
+                className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
+                  active ? 'bg-primary-container text-on-primary-container' : ''
+                }`}
+              >
+                <t.icon className="w-6 h-6" />
                 {!!t.badge && (
-                  <span className="absolute -top-1.5 left-3 min-w-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black leading-[15px] text-center">
+                  <span className="absolute -top-1 left-8 min-w-[18px] px-1 rounded-full bg-urgent text-on-urgent text-label-s leading-[18px] text-center">
                     {t.badge > 99 ? '99+' : t.badge}
                   </span>
                 )}
               </span>
-              <span className={`text-[11px] ${active ? 'font-bold' : 'font-semibold'}`}>{t.label}</span>
+              <span className={`text-label-m ${active ? 'font-bold' : ''}`}>{t.label}</span>
             </button>
           );
         })}

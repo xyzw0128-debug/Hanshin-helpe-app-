@@ -4,6 +4,7 @@ import { Check, Flame, CalendarPlus } from 'lucide-react';
 import { parseLectureDeadline, stripLectureProgress } from '../services/lmsScraper';
 import { deadlineStatus, formatDeadlineDateTime } from '../utils/date';
 import { addDeadlineToCalendar } from '../services/appShell';
+import { urgencyOf, URGENCY_BADGE, URGENCY_CARD, URGENCY_TEXT } from '../utils/urgency';
 
 interface LectureCardProps {
   item: LectureItem;
@@ -19,83 +20,66 @@ const LectureCardInner: React.FC<LectureCardProps> = ({ item, nowMs, kindLabel }
   const hasDeadline = Number.isFinite(deadlineMs);
   // 과제와 같은 D-day 규칙. 동기화 시점이 아니라 지금 시각 기준으로 계산
   const dday = !done && hasDeadline ? deadlineStatus(deadlineMs, false, new Date(nowMs)) : null;
-  const expired = !!dday && deadlineMs <= nowMs;
-  const isUrgent = dday?.badgeType === 'urgent';
-  const isWarning = dday?.badgeType === 'warning';
+  const u = done ? 'done' : urgencyOf(deadlineMs, false, nowMs);
+  const expired = u === 'overdue';
+  const isUrgent = u === 'urgent';
   const muted = done || expired;
 
   const badgeText = done ? '완료' : dday ? dday.badgeText : '기한 없음';
-  const badgeClass = isUrgent
-    ? 'bg-red-600 text-white'
-    : isWarning
-    ? 'bg-amber-500 text-white'
-    : muted
-    ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
-    : 'bg-zinc-800 text-zinc-200';
-
-  const borderClass = isUrgent
-    ? 'border-2 border-red-500/40'
-    : muted
-    ? 'border border-zinc-200/60 dark:border-zinc-800/60 opacity-80'
-    : 'border border-zinc-200 dark:border-zinc-800';
 
   const status = done
-    ? { text: '출석 인정', className: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60' }
+    ? { text: '출석 인정', className: 'text-done bg-done-container' }
     : item.progressPercent > 0
-    ? { text: '진행 중', className: 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60' }
-    : { text: '미수강', className: 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/60' };
+    ? { text: '진행 중', className: 'text-soon bg-soon-container' }
+    : { text: '미수강', className: 'text-urgent bg-urgent-container' };
 
-  const barClass = done ? 'bg-emerald-500' : isUrgent ? 'bg-red-500' : 'bg-hs-600 dark:bg-hs-400';
-  const percentClass = done
-    ? 'text-emerald-600'
-    : isUrgent
-    ? 'text-red-600 dark:text-red-400'
-    : 'text-zinc-700 dark:text-zinc-300';
+  const barClass = done ? 'bg-done' : isUrgent ? 'bg-urgent' : 'bg-primary';
+  const percentClass = done ? 'text-done' : isUrgent ? 'text-urgent' : 'text-on-surface-variant';
 
   return (
-    <div className={`bg-white dark:bg-zinc-900 ${borderClass} p-4 rounded-2xl shadow-sm space-y-2.5`}>
+    <div className={`bg-surface-container ${URGENCY_CARD[u]} ${muted ? 'opacity-80' : ''} p-4 rounded-card shadow-sm space-y-2.5`}>
       <div className="flex items-center justify-between">
-        <span className={`px-2.5 py-1 text-xs font-black rounded-lg ${badgeClass} shadow-sm flex items-center gap-1`}>
-          {isUrgent && <Flame className="w-3 h-3" />}
+        <span className={`px-2 py-1 text-label-m font-bold rounded-chip ${URGENCY_BADGE[u]} flex items-center gap-1`}>
+          {isUrgent && <Flame className="w-3.5 h-3.5" />}
           {badgeText}
         </span>
-        <span className={`text-xs font-bold px-2 py-0.5 rounded-md flex items-center gap-1 ${status.className}`}>
+        <span className={`text-label-s px-2 py-1 rounded-chip flex items-center gap-1 ${status.className}`}>
           {done && <Check className="w-3.5 h-3.5" />}
           {status.text}
         </span>
       </div>
 
       <div>
-        <span className="text-xs text-hs-700 dark:text-hs-300 font-semibold">
+        <span className="text-label-m text-on-surface-muted">
           {kindLabel && (
-            <span className="mr-1.5 px-1.5 py-px rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-bold text-zinc-500 dark:text-zinc-400 align-[1px]">
+            <span className="mr-1.5 px-1.5 py-px rounded-chip bg-surface-container-high text-label-s text-on-surface-variant">
               {kindLabel}
             </span>
           )}
           {item.courseNm}
         </span>
-        <h4 className="text-sm font-bold text-zinc-900 dark:text-white leading-snug mt-0.5">
+        <h4 className={`text-body-m font-bold mt-1 ${muted ? 'text-on-surface-muted' : 'text-on-surface'}`}>
           {stripLectureProgress(item.title)}
         </h4>
       </div>
 
       <div className="space-y-1.5">
-        <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+        <div className="flex justify-between text-label-m text-on-surface-muted">
           <span>학습 진도</span>
           <span className={`font-bold ${percentClass}`}>{item.progressPercent}%</span>
         </div>
-        <div className="w-full h-2 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+        <div className="w-full h-2 bg-surface-container-high rounded-full overflow-hidden">
           <div className={`h-full ${barClass} rounded-full`} style={{ width: `${item.progressPercent}%` }} />
         </div>
       </div>
 
-      <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+      <div className="text-label-m text-on-surface-muted flex items-center justify-between gap-2 pt-2 border-t border-outline-variant">
         <span className="truncate">
           {hasDeadline ? `${formatDeadlineDateTime(deadlineMs)} 종료` : item.periodStr || '종료시한 정보 없음'}
         </span>
         {dday && !expired && (
           <span className="flex items-center gap-1.5 flex-shrink-0">
-            <b className={isUrgent ? 'text-red-600 dark:text-red-400' : 'text-zinc-700 dark:text-zinc-300'}>{dday.timeLeftText}</b>
+            <b className={URGENCY_TEXT[u]}>{dday.timeLeftText}</b>
             <button
               onClick={() =>
                 addDeadlineToCalendar({
@@ -105,7 +89,7 @@ const LectureCardInner: React.FC<LectureCardProps> = ({ item, nowMs, kindLabel }
                   deadlineStr: item.periodStr,
                 }).catch(e => alert(e?.message || '캘린더를 열 수 없습니다.'))
               }
-              className="p-1 -m-1 text-zinc-400 hover:text-hs-700 dark:hover:text-hs-300"
+              className="p-2.5 -m-2.5 text-on-surface-muted hover:text-primary"
               aria-label="캘린더에 추가"
             >
               <CalendarPlus className="w-4 h-4" />

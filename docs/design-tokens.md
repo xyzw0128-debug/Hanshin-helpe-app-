@@ -79,13 +79,16 @@ CSS 변수는 `R G B` 숫자로 두어 Tailwind 투명도(`bg-primary/10`)가 �
 
 | 남은 시간 | 색 | 표시 |
 |---|---|---|
-| 24시간 이내 | `urgent` | 남은 시간을 굵게, 카드 왼쪽 강조선 |
+| 오늘·내일 마감 (달력 기준) | `urgent` | 채운 D-day 꼬리표, 남은 시간을 굵게, 카드 왼쪽 강조선 |
 | 3일 이내 | `soon` | 남은 시간 색만 |
 | 그 이후 | `on-surface-variant` | 평범하게 |
 | 제출·수강 완료 | `done` 꼬리표 | 카드 전체를 `on-surface-muted`로 흐리게 |
 | 마감 지남·미제출 | `urgent` 꼬리표 | "마감됨" 글자 |
 
-이 판정은 지금 카드마다 따로 있으므로 `utils/urgency.ts` 한 함수로 모은다.
+이 판정은 `utils/urgency.ts`의 `urgencyOf`로 모았다(클래스 묶음 `URGENCY_TEXT/BADGE/CARD` 포함).
+급함 기준은 처음 안의 "24시간 이내" 대신 기존 `deadlineStatus`와 같은 **달력 날짜 기준**으로 정했다(2026-11-29): 'D-1' 표시와 색이 어긋나지 않고 알림 동작과도 같다.
+
+**과목 이름은 회색**(`on-surface-muted`)으로 정했다(2026-11-29). 보라색은 선택된 탭·주요 버튼·링크 같은 강조에만 쓴다.
 
 ### 3.3 글자 단계
 
@@ -143,8 +146,8 @@ Material 카드 기준은 12px이지만, 지금 카드 대부분이 16px이고 �
 
 | 단계 | 내용 | 화면 변화 |
 |---|---|---|
-| 0 | 토큰 정의(`index.css`, `tailwind.config.js`), `utils/urgency.ts`, 대비 테스트 | 없음 |
-| 1 | 공통 부품: `AssignmentCard`, `LectureCard`, `NoticeCard`, `TabHeader`, 하단 탭(`App.tsx`), `DetailBottomSheet`, `SubjectFilter`, `Toggle`, `SubpageLayout` | 앱 전체 카드·탭 |
+| 0 ✅ | 토큰 정의(`index.css`, `tailwind.config.js`), `utils/urgency.ts`, 대비 테스트(`npm test` Test 55) | 없음 |
+| 1 ✅ | 공통 부품: `AssignmentCard`, `LectureCard`, `NoticeCard`, `TabHeader`, 하단 탭(`App.tsx`), `DetailBottomSheet`, `SubjectFilter`, `Toggle`, `SubpageLayout` | 앱 전체 카드·탭 |
 | 2 | 홈(`HomeView`, `CampusQuickHub`, `ChapelCard`), 할 일(`LmsView`), 소식(`NewsViews`) | 주요 화면 |
 | 3 | 수업, 학사(`Academic*`), 설정, 첫 설정, 검색, 정보 화면 | 나머지 |
 | 4 | `zinc` 덮어쓰기 삭제, 남은 `text-[10px]`·`dark:` 정리, `theme-color` | 마무리 |
