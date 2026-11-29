@@ -63,14 +63,21 @@ export interface RetakeCandidate {
 }
 
 /**
- * 재수강 가능 과목: 같은 과목(코드, 없으면 이름)의 가장 최근 성적이 C+ 이하인 것.
- * 재수강 횟수 한도를 다 쓴 과목은 뺌. 학기는 저장 순서와 상관없이 시간순으로 다시 정렬해서 봄.
+ * 같은 과목을 묶는 키. 종합정보 과목 코드에는 분반이 붙어 있어("KYC54-C3", 재수강은 "KYC54-A1")
+ * 분반을 떼고 봄. 코드가 없으면 이름
+ */
+const subjectKey = (sub: GradeSubject) => (sub.subjCode || '').trim().replace(/-[^-]*$/, '') || (sub.subjNm || '').trim();
+
+/**
+ * 재수강 가능 과목: 같은 과목(분반 뗀 코드, 없으면 이름)의 가장 최근 성적이 C+ 이하인 것.
+ * 재수강 횟수 한도를 다 쓴 과목, 종합정보가 이미 재수강·포기 처리한 기록(retake)은 뺌.
+ * 학기는 저장 순서와 상관없이 시간순으로 다시 정렬해서 봄.
  */
 export function findRetakeCandidates(summary: GradeSummary | null | undefined): RetakeCandidate[] {
   const byKey = new Map<string, { latest: GradeSubject; term: string; times: number }>();
   for (const sem of chronologicalSemesters(summary?.semesters)) {
     for (const sub of sem.subjects) {
-      const key = (sub.subjCode || sub.subjNm || '').trim();
+      const key = subjectKey(sub);
       if (!key) continue;
       const prev = byKey.get(key);
       byKey.set(key, { latest: sub, term: termLabel(sem), times: (prev?.times || 0) + 1 });
@@ -78,6 +85,8 @@ export function findRetakeCandidates(summary: GradeSummary | null | undefined): 
   }
   const out: RetakeCandidate[] = [];
   for (const { latest, term, times } of byKey.values()) {
+    // 재수강으로 대체된 기록: 새 기록의 과목 코드가 달라 따로 묶였어도 후보가 아님
+    if (latest.retake) continue;
     const grade = latest.grade.trim().toUpperCase();
     if (!RETAKE_ELIGIBLE_GRADES.includes(grade)) continue;
     const required = /필수/.test(latest.compDiv);

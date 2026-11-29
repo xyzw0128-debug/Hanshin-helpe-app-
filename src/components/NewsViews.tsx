@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bell, BellOff, CalendarPlus, ChevronDown, ExternalLink, Pin, X } from 'lucide-react';
 import { HomepageData, HomepageNotice } from '../types';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { HOMEPAGE_BOARDS, noticeViewUrl } from '../services/homepageScraper';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { useBackHandler } from '../services/backNav';
 import { useNow } from '../hooks/useNow';
@@ -84,7 +84,7 @@ export const SchoolNoticeList: React.FC<{
           {shown.map(n => (
             <button
               key={`${n.boardId}_${n.artclNo}`}
-              onClick={() => openExternal(n.url)}
+              onClick={() => openExternal(noticeViewUrl(n))}
               className="w-full px-4 py-3 text-left active:bg-zinc-50 dark:active:bg-zinc-800/60"
             >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
