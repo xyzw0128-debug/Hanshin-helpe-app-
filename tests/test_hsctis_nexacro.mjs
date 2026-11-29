@@ -3559,8 +3559,78 @@ console.log('\nTest 54: Home cards...');
   console.log('  -> Test 54 Home cards PASSED');
 }
 
+// ============================================================================
+// Test 55: 디자인 토큰 — 색 역할 짝 명도 대비 (테마 색 5개 × 라이트·다크), 마감 단계 판정
+// ============================================================================
+console.log('\nTest 55: Design token contrast & urgency...');
+{
+  const { THEME_COLORS, SHADES } = await import('../src/utils/themeColor.ts');
+  const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const block = sel => {
+    const m = css.match(new RegExp(`(^|\\n)${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`));
+    assert.ok(m, `index.css 에 ${sel} 블록 없음`);
+    return Object.fromEntries([...m[2].matchAll(/--([\w-]+):\s*([^;]+);/g)].map(x => [x[1], x[2].trim()]));
+  };
+  const rootVars = block(':root');
+  const darkVars = block('.dark');
+  const hexRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const lum = ([r, g, b]) => {
+    const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+  // 글자/배경 짝과 최소 대비. 3:1 은 굵은 꼬리표·큰 숫자·테두리처럼 큰 글자나 그래픽에만
+  const PAIRS = [
+    ['on-surface', 'surface', 4.5], ['on-surface', 'surface-container', 4.5], ['on-surface', 'surface-container-high', 4.5],
+    ['on-surface-variant', 'surface', 4.5], ['on-surface-variant', 'surface-container', 4.5], ['on-surface-variant', 'surface-container-high', 4.5],
+    ['on-surface-muted', 'surface', 4.5], ['on-surface-muted', 'surface-container', 4.5],
+    ['on-surface-muted', 'surface-container-high', 3],
+    ['on-primary', 'primary', 4.5], ['on-primary-container', 'primary-container', 4.5],
+    ['primary', 'surface', 4.5], ['primary', 'surface-container', 4.5], ['primary', 'primary-container', 4.5],
+    ['on-urgent', 'urgent', 4.5], ['urgent', 'urgent-container', 4.5], ['urgent', 'surface-container', 4.5],
+    ['on-soon', 'soon', 4.5], ['soon', 'soon-container', 4.5], ['soon', 'surface-container', 4.5],
+    ['on-done', 'done', 4.5], ['done', 'done-container', 4.5], ['done', 'surface-container', 4.5],
+  ];
+  const failures = [];
+  for (const theme of THEME_COLORS) {
+    const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(theme.colors[sh])]));
+    for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
+      const resolve = name => {
+        const v = vars[name];
+        assert.ok(v, `${mode}: --${name} 정의 없음`);
+        const ref = v.match(/^var\(--(zinc-\d+)\)$/);
+        if (ref) return zinc[ref[1]];
+        const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
+        assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
+        return nums;
+      };
+      for (const [fg, bg, min] of PAIRS) {
+        const r = ratio(resolve(fg), resolve(bg));
+        if (r < min) failures.push(`${theme.id}/${mode}: ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`);
+      }
+    }
+  }
+  assert.deepStrictEqual(failures, [], '대비 부족:\n' + failures.join('\n'));
+  // 기본 :root 회색은 기본 테마 색과 같아야 함 (첫 화면 깜빡임 방지)
+  const def = THEME_COLORS.find(t => t.id === 'soft-violet');
+  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(def.colors[sh]).join(' '), `--zinc-${sh}`);
+
+  const { urgencyOf } = await import('../src/utils/urgency.ts');
+  const now = new Date(2026, 10, 29, 9).getTime();
+  const at = (d, h) => new Date(2026, 10, 29 + d, h).getTime();
+  assert.strictEqual(urgencyOf(at(0, 23), false, now), 'urgent', '오늘 마감');
+  assert.strictEqual(urgencyOf(at(1, 23), false, now), 'urgent', '내일 마감 (달력 기준, 38시간 남음)');
+  assert.strictEqual(urgencyOf(at(3, 12), false, now), 'soon');
+  assert.strictEqual(urgencyOf(at(5, 12), false, now), 'normal');
+  assert.strictEqual(urgencyOf(at(0, 8), false, now), 'overdue');
+  assert.strictEqual(urgencyOf(at(0, 8), true, now), 'done', '완료가 마감 지남보다 우선');
+  assert.strictEqual(urgencyOf(NaN, false, now), 'none');
+  console.log('  -> Test 55 Design tokens PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (54/54)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (55/55)');
 console.log('======================================================\n');
 
 

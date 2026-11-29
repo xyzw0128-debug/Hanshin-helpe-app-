@@ -19,6 +19,57 @@
   --zinc-950: 15 14 18;
   --radius-card: 16px;
   --radius-control: 12px;
+  --radius-chip: 8px;
+  --radius-sheet: 28px;
+
+  /* 색 역할 (docs/design-tokens.md 3.2). 회색 역할은 --zinc-* 를 가리켜 테마 색 설정을 따라간다.
+     학교 보라(primary)와 의미 색(urgent·soon·done)은 테마와 상관없이 고정.
+     짝의 명도 대비는 npm test 가 테마 5개 × 라이트·다크로 검사한다. */
+  --surface: var(--zinc-50);
+  --surface-container: 255 255 255;
+  --surface-container-high: var(--zinc-100);
+  --outline: var(--zinc-300);
+  --outline-variant: var(--zinc-200);
+  --on-surface: var(--zinc-900);
+  --on-surface-variant: var(--zinc-600);
+  --on-surface-muted: var(--zinc-500);
+  --primary: 92 8 140;               /* hs-700 */
+  --on-primary: 255 255 255;
+  --primary-container: 246 238 251;  /* hs-50 */
+  --on-primary-container: 73 7 114;  /* hs-800 */
+  --urgent: 185 28 28;               /* red-700 */
+  --on-urgent: 255 255 255;
+  --urgent-container: 254 242 242;   /* red-50 */
+  --soon: 180 83 9;                  /* amber-700 */
+  --on-soon: 255 255 255;
+  --soon-container: 255 251 235;     /* amber-50 */
+  --done: 4 120 87;                  /* emerald-700 */
+  --on-done: 255 255 255;
+  --done-container: 236 253 245;     /* emerald-50 */
+}
+
+.dark {
+  --surface: var(--zinc-950);
+  --surface-container: var(--zinc-900);
+  --surface-container-high: var(--zinc-800);
+  --outline: var(--zinc-700);
+  --outline-variant: var(--zinc-800);
+  --on-surface: var(--zinc-50);
+  --on-surface-variant: var(--zinc-300);
+  --on-surface-muted: var(--zinc-400);
+  --primary: 182 124 240;            /* hs-300 */
+  --on-primary: 35 3 56;             /* hs-950 */
+  --primary-container: 35 3 56;      /* hs-950 */
+  --on-primary-container: 235 217 246; /* hs-100 */
+  --urgent: 248 113 113;             /* red-400 */
+  --on-urgent: 69 10 10;             /* red-950 */
+  --urgent-container: 69 10 10;      /* red-950 */
+  --soon: 252 211 77;                /* amber-300 */
+  --on-soon: 69 26 3;                /* amber-950 */
+  --soon-container: 69 26 3;         /* amber-950 */
+  --done: 52 211 153;                /* emerald-400 */
+  --on-done: 2 44 34;                /* emerald-950 */
+  --done-container: 2 44 34;         /* emerald-950 */
 }
 
 .no-scrollbar::-webkit-scrollbar {
