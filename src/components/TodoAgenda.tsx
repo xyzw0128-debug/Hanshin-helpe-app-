@@ -146,12 +146,12 @@ export const TodoAgenda: React.FC<{
       : `${gap === 0 ? `오늘 ${hm(j.ms)}` : gap === 1 ? `내일 ${hm(j.ms)}` : formatDeadlineDateTime(j.ms)}까지, ${deadlineStatus(j.ms, false, new Date(nowMs)).timeLeftText.replace('남음', '남았어요.')}`;
     return (
       <div key={j.id} id={`todo-${j.id}`}>
-        <button onClick={() => setExpanded(open ? null : j.id)} aria-expanded={open} className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left">
+        <button onClick={() => setExpanded(open ? null : j.id)} aria-expanded={open} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
           {inWeek && (
             <span className="w-11 flex-none self-start text-label-m text-on-surface-muted">
               {dateCol && (
                 <>
-                  <b className="block text-[19px] leading-6 font-bold text-on-surface tabular-nums">{d.getDate()}</b>
+                  <b className="block text-[18px] leading-6 font-bold text-on-surface tabular-nums">{d.getDate()}</b>
                   {gap === 1 ? '내일' : `${WEEK[d.getDay()]}요일`}
                 </>
               )}

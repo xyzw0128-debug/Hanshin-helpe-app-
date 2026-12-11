@@ -88,7 +88,7 @@ export const SearchOverlay: React.FC<{
   if (!open) return null;
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-surface">
-      <div className="flex items-center gap-2 px-4 min-h-[60px] py-2 bg-surface-container border-b border-outline-variant">
+      <div className="flex items-center gap-2 px-4 min-h-[56px] py-2 bg-surface-container border-b border-outline-variant">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2" />
           <input

@@ -179,7 +179,7 @@ export const TodayView: React.FC<{
           <button
             key={label}
             onClick={onClick}
-            className={`flex-1 min-h-[60px] rounded-control flex flex-col items-center justify-center gap-1 text-label-m ${hot ? 'bg-primary text-on-primary' : 'text-on-surface'}`}
+            className={`flex-1 min-h-[56px] rounded-control flex flex-col items-center justify-center gap-1 text-label-m ${hot ? 'bg-primary text-on-primary' : 'text-on-surface'}`}
           >
             <Icon className={`w-[22px] h-[22px] ${hot ? '' : 'text-primary'}`} />
             {label}
@@ -265,7 +265,7 @@ const Hero: React.FC<{ calm?: boolean; onClick: () => void; top: string; title: 
     }`}
   >
     <span className="block">{top}</span>
-    <b className={`block text-[22px] leading-[30px] font-bold break-keep ${calm ? 'text-primary' : ''}`}>{title}</b>
+    <b className={`block text-[20px] leading-[28px] font-bold break-keep ${calm ? 'text-primary' : ''}`}>{title}</b>
     {bottom && <span className="block">{bottom}</span>}
   </button>
 );

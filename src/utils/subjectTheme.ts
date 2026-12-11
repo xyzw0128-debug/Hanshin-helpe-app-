@@ -5,6 +5,7 @@ import { getSubjectColorIndex } from './timetable';
 /** 시간표·과목 색 묶음. 실제 색은 index.css 의 [data-subject-theme] */
 export type SubjectTheme = NonNullable<UserConfig['subjectTheme']>;
 export const SUBJECT_THEMES: Array<{ id: SubjectTheme; label: string }> = [
+  { id: 'clear', label: '선명하게' },
   { id: 'soft', label: '연하게' },
   { id: 'vivid', label: '진하게' },
   { id: 'one', label: '한 가지 색' },

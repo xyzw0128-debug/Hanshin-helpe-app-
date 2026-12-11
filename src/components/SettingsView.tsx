@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, ChevronRight, LogOut } from 'lucide-react';
+import { Bell, Eye, EyeOff, Info } from 'lucide-react';
 import { StudentProfile, UserConfig } from '../types';
 import { NotificationService, isValidDiscordWebhookUrl } from '../services/notifications';
 import { isReleaseBuild } from '../services/buildPolicy';
-import { NavRow, SectionTitle, ToggleRow, sectionClass, smallButtonClass } from './settingsUi';
+import { Sheet } from './ui';
+import { NavRow, SectionTitle, ThemeRow, ToggleRow, sectionClass, smallButtonClass } from './settingsUi';
 
 interface SettingsViewProps {
   config: UserConfig;
@@ -62,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
 }) => {
   const release = isReleaseBuild();
+  const [askLogout, setAskLogout] = useState(false);
   // 입력값(계정·키)은 저장 버튼을 눌러야 반영
   const [userId, setUserId] = useState(config.userId);
   const [userPw, setUserPw] = useState(config.userPw);
@@ -97,43 +99,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-2.5 pb-10">
+    <div className="space-y-2">
       <div className={sectionClass}>
-        <NavRow
-          title="알림"
-          description="LMS·마감·학교 일정·게시판 알림, 백그라운드 확인"
-          value={config.pushNotificationsEnabled !== false ? '켜짐' : '꺼짐'}
-          onClick={onOpenNotifications}
-        />
+        <div className="px-4 py-3">
+          <div className="text-[19px] leading-7 font-bold text-on-surface">{profile.name || '한신대학교 학생'}</div>
+          <div className="text-body-m text-on-surface-muted break-keep">
+            {[profile.dept, profile.gradeYear, profile.studentNo && `학번 ${profile.studentNo}`].filter(Boolean).join(', ')}
+          </div>
+        </div>
+        <NavRow icon={Bell} title="알림" description={config.pushNotificationsEnabled !== false ? '켜짐' : '모두 꺼짐'} onClick={onOpenNotifications} />
       </div>
 
       <SectionTitle>화면</SectionTitle>
       <div className={sectionClass}>
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <span className="text-sm font-semibold text-on-surface">테마</span>
-          <div className="flex p-0.5 bg-surface-container-high rounded-lg text-xs font-bold">
-            {(
-              [
-                ['system', '시스템'],
-                ['light', '라이트'],
-                ['dark', '다크'],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                onClick={() => onUpdate({ themeMode: mode })}
-                className={`px-2.5 py-1 rounded-md ${
-                  themeMode === mode ? 'bg-white dark:bg-zinc-700 text-primary' : 'text-on-surface-muted'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <ThemeRow value={themeMode} onChange={v => onUpdate({ themeMode: v })} />
         <ToggleRow
           title="학사 정보 가리기"
-          description="학사 탭의 성적·학적·등록금 등을 눌러야 보이도록 (탭을 떠나면 다시 가림)"
+          description="학사 탭을 떠나면 다시 가려요"
           checked={config.hideGrades !== false}
           onChange={v => onUpdate({ hideGrades: v })}
         />
@@ -242,32 +224,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </>
       )}
 
-      <SectionTitle>계정·앱</SectionTitle>
+      <SectionTitle>계정과 앱</SectionTitle>
       <div className={sectionClass}>
-        <div className="px-4 py-3">
-          <div className="text-sm font-bold text-on-surface">{profile.name || '한신대학교 학생'}</div>
-          <div className="text-label-s text-on-surface-muted mt-0.5">
-            {[profile.dept, profile.gradeYear, profile.studentNo && `학번 ${profile.studentNo}`].filter(Boolean).join(' · ')}
-          </div>
-        </div>
-        <button onClick={onOpenAppInfo} className="w-full flex items-center justify-between px-4 py-3 text-left">
-          <span className="text-sm font-semibold text-on-surface">앱 정보</span>
-          <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
-        </button>
-        {!release && (
-          <button onClick={onOpenDesignLab} className="w-full flex items-center justify-between px-4 py-3 text-left">
-            <span className="text-sm font-semibold text-on-surface">디자인 실험 (개발용)</span>
-            <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
-          </button>
-        )}
-        <button
-          onClick={onLogout}
-          className="w-full flex items-center gap-1.5 px-4 py-3 text-left text-sm font-semibold text-urgent"
-        >
-          <LogOut className="w-4 h-4" />
+        <NavRow icon={Info} title="앱 정보" description="버전, 문의, 개인정보 안내" onClick={onOpenAppInfo} />
+        {!release && <NavRow title="디자인 실험 (개발용)" onClick={onOpenDesignLab} />}
+        <button onClick={() => setAskLogout(true)} className="w-full min-h-[56px] px-4 text-left text-body-l font-semibold text-urgent">
           로그아웃
         </button>
       </div>
+      {askLogout && (
+        <Sheet title="로그아웃할까요?" onClose={() => setAskLogout(false)}>
+          <p className="text-body-m text-on-surface-muted break-keep">저장한 비밀번호와 과제, 공지, 성적이 이 휴대폰에서 지워져요. 다시 로그인하면 새로 받아요.</p>
+          <div className="mt-4 flex gap-2">
+            <button onClick={onLogout} className="flex-1 min-h-[52px] rounded-control bg-urgent text-on-urgent text-body-l font-bold">
+              로그아웃
+            </button>
+            <button onClick={() => setAskLogout(false)} className="flex-1 min-h-[52px] rounded-control bg-surface-container-high text-on-surface text-body-l font-semibold">
+              그대로 두기
+            </button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 };

@@ -72,7 +72,7 @@ export const TimetableBoard: React.FC<{
               <button
                 key={`${c.course_id}_${c.class_no}`}
                 onClick={() => onOpenCourse(c.course_id)}
-                className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left"
+                className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left"
               >
                 <span className="flex-1 min-w-0">
                   <span className="block text-body-l font-semibold text-on-surface break-keep">
@@ -197,7 +197,7 @@ export const TimetableBoard: React.FC<{
           <Sheet title="과목 색" onClose={() => setChoosing(false)}>
             <div className="divide-y divide-outline-variant">
               {SUBJECT_THEMES.map(t => (
-                <button key={t.id} onClick={() => onThemeChange(t.id)} aria-pressed={theme === t.id} className="w-full min-h-[60px] flex items-center gap-3 text-left">
+                <button key={t.id} onClick={() => onThemeChange(t.id)} aria-pressed={theme === t.id} className="w-full min-h-[56px] flex items-center gap-3 text-left">
                   <span className="flex-1 text-body-l font-semibold text-on-surface">{t.label}</span>
                   <span data-subject-theme={t.id} className="flex gap-[3px]">
                     {[1, 3, 5, 0, 2].map(i => (
@@ -241,12 +241,12 @@ export const TimetableBoard: React.FC<{
                         aria-pressed={on}
                         aria-label={`${c.subjectNm} ${c.startTime} ${c.classroom}`}
                         className={`subj-${colorOf(c)} absolute inset-x-px rounded-md px-[3px] pt-1 text-left overflow-hidden flex flex-col ${
-                          on ? 'outline outline-[3px] -outline-offset-[3px] outline-primary z-[1]' : ''
+                          on ? 'outline outline-[3px] outline-offset-0 outline-primary z-[1]' : ''
                         }`}
                         style={{ top: y(c.startMinutes) + 1, height: Math.max(26, y(c.endMinutes) - y(c.startMinutes) - 1) }}
                       >
-                        <span className="text-[12px] leading-[14px] tracking-[-0.06em] font-semibold break-all line-clamp-2" style={{ textWrap: 'balance' } as React.CSSProperties}>{c.subjectNm}</span>
-                        <span className="text-[12px] leading-[14px] tracking-[-0.06em] truncate">{c.classroom}</span>
+                        <span className="text-[11px] leading-[13px] tracking-[-0.06em] font-semibold break-all line-clamp-2" style={{ textWrap: 'balance' } as React.CSSProperties}>{c.subjectNm}</span>
+                        <span className="text-[11px] leading-[13px] tracking-[-0.06em] truncate">{c.classroom}</span>
                       </button>
                     );
                   })}
@@ -273,7 +273,7 @@ export const TimetableBoard: React.FC<{
             ) : (
               <Card>
                 {(byDay.get(day) || []).map(c => (
-                  <button key={c.id} onClick={() => setPicked(keyOf(c))} aria-pressed={keyOf(c) === selKey} className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left">
+                  <button key={c.id} onClick={() => setPicked(keyOf(c))} aria-pressed={keyOf(c) === selKey} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
                     <span className="w-12 flex-none text-label-m text-on-surface-muted tabular-nums">
                       <b className="block text-body-l font-bold text-on-surface">{c.startTime}</b>
                       {c.endTime}
@@ -298,7 +298,7 @@ export const TimetableBoard: React.FC<{
         <Section title="시간 없는 과목">
           <Card>
             {unscheduled.map(t => (
-              <button key={t.id} onClick={() => setPicked(keyOf(t))} className="w-full min-h-[60px] px-4 py-2.5 text-left">
+              <button key={t.id} onClick={() => setPicked(keyOf(t))} className="w-full min-h-[56px] px-4 py-2.5 text-left">
                 <span className="block text-body-l font-semibold text-on-surface">
                   <SubjectDot index={colorOf(t)} />
                   {t.subjectNm}

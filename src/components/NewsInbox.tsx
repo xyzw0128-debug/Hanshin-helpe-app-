@@ -308,7 +308,7 @@ export const NewsInbox: React.FC<{
         <Section title="게시판별로 보기">
           <Card>
             {HOMEPAGE_BOARDS.map(b => (
-              <button key={b.id} onClick={() => props.onBoardChange(b.id)} className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left">
+              <button key={b.id} onClick={() => props.onBoardChange(b.id)} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
                 <span className="flex-1">
                   <span className="block text-body-l font-semibold text-on-surface">{b.name}</span>
                   <span className="block text-body-s text-on-surface-muted">새 글 알림 {alertBoards.includes(b.id) ? '켜짐' : '꺼짐'}</span>
@@ -334,7 +334,7 @@ export const CourseNotices: React.FC<{ notices: NoticeItem[]; readIds: Set<strin
         const read = readIds.has(n.id);
         const ms = parseNoticeDate(n.dateStr);
         return (
-          <button key={n.id} onClick={() => onOpen(n)} className="w-full min-h-[60px] px-4 py-2.5 text-left">
+          <button key={n.id} onClick={() => onOpen(n)} className="w-full min-h-[56px] px-4 py-2.5 text-left">
             {needsConfirm(n, readIds, nowMs) && <span className="block text-label-m font-bold text-soon">{noticeReason(n)}</span>}
             <span className="flex items-center gap-2">
               {!read && <i role="img" aria-label="안 읽음" className="w-2 h-2 rounded-full bg-primary flex-none" />}
@@ -350,7 +350,7 @@ export const CourseNotices: React.FC<{ notices: NoticeItem[]; readIds: Set<strin
 
 /** 열 수 있는 바깥 화면 줄 (자료실) */
 export const LinkRow: React.FC<{ title: string; note?: string; onClick: () => void }> = ({ title, note, onClick }) => (
-  <button onClick={onClick} className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left">
+  <button onClick={onClick} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
     <span className="flex-1 min-w-0">
       <span className="block text-body-l font-semibold text-on-surface break-keep">{title}</span>
       {note && <span className="block text-body-s text-on-surface-muted">{note}</span>}

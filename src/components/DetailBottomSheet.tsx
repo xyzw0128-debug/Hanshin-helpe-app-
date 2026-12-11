@@ -15,6 +15,8 @@ interface DetailBottomSheetProps {
   onClose: () => void;
   /** 먼저 볼 것: 있으면 '확인했어요' 버튼을 보여 줌 (창을 닫기만 하면 그대로 남음) */
   onConfirmNotice?: () => void;
+  /** 공지 본문을 지금 받는 중 */
+  bodyLoading?: boolean;
 }
 
 export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
@@ -22,6 +24,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
   notice,
   onClose,
   onConfirmNotice,
+  bodyLoading,
 }) => {
   const isOpen = Boolean(assignment || notice);
   // 남은 시간·제출 상태는 동기화 때 저장한 글자가 아니라 지금 시각으로 계산 (열어 둔 동안에도 매 분 갱신)
@@ -132,7 +135,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
             <>
               <div>
                 {noticeReason(notice) && <p className="text-body-m font-bold text-soon">{noticeReason(notice)}</p>}
-                <h3 className="text-[19px] leading-[26px] font-bold text-on-surface break-keep">{notice.title}</h3>
+                <h3 className="text-[18px] leading-[25px] font-bold text-on-surface break-keep">{notice.title}</h3>
               </div>
               <div className="text-body-m text-on-surface-muted space-y-1 bg-surface-container-high px-3.5 py-3 rounded-control">
                 {[
@@ -151,7 +154,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               {notice.fullBody && notice.fullBody !== notice.title ? (
                 <div className="text-body-m text-on-surface bg-surface-container-high p-3.5 rounded-control whitespace-pre-line">{notice.fullBody}</div>
               ) : (
-                <p className="text-body-m text-on-surface-muted">본문은 LMS에서 볼 수 있어요.</p>
+                <p className="text-body-m text-on-surface-muted">{bodyLoading ? '본문을 가져오고 있어요.' : '본문을 가져오지 못했어요. LMS에서 볼 수 있어요.'}</p>
               )}
               {notice.attachments && notice.attachments.length > 0 && (
                 <div className="space-y-1">
@@ -175,20 +178,20 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
 
         {onConfirmNotice && <p className="pb-3 text-body-m text-on-surface-muted">확인을 누를 때까지 맨 위에 남아 있어요.</p>}
         <div className={`flex gap-2 ${onConfirmNotice ? '' : 'pt-3 border-t border-outline-variant'}`}>
-          {onConfirmNotice && (
-            <button onClick={onConfirmNotice} className="flex-[1.9] min-h-[52px] bg-primary text-on-primary font-bold text-body-l rounded-control">
-              확인했어요
-            </button>
-          )}
           <a
             href={LMS_BASE}
             target="_blank"
             rel="noreferrer"
-            className={`flex-1 min-h-12 ${onConfirmNotice ? 'bg-surface-container-high text-on-surface' : 'bg-primary text-on-primary'} text-center font-bold text-body-m rounded-control flex items-center justify-center gap-1.5`}
+            className="flex-[1.9] min-h-[52px] bg-primary text-on-primary text-center font-bold text-body-l rounded-control flex items-center justify-center gap-1.5"
           >
-            {!onConfirmNotice && <ExternalLink className="w-4 h-4" />}
-            {onConfirmNotice ? 'LMS 열기' : 'LMS에서 확인하기'}
+            <ExternalLink className="w-4 h-4" />
+            LMS 열기
           </a>
+          {onConfirmNotice && (
+            <button onClick={onConfirmNotice} className="flex-1 min-h-[52px] bg-surface-container-high text-on-surface font-bold text-body-m rounded-control">
+              확인했어요
+            </button>
+          )}
           {canAddCalendar && (
             <button
               onClick={() =>

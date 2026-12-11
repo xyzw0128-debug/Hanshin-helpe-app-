@@ -66,65 +66,57 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     }
   };
 
+  const field = 'block w-full h-[52px] bg-transparent border-b-2 border-primary text-[19px] font-semibold text-on-surface placeholder:text-on-surface-muted placeholder:font-normal placeholder:text-body-l focus:outline-none disabled:opacity-50';
+
   return (
-    <div className="flex-1 overflow-y-auto no-scrollbar p-6 flex flex-col justify-center space-y-6 bg-surface-container transition-colors duration-200">
-      <div className="text-center space-y-2">
-        <div className="w-14 h-14 rounded-2xl bg-primary text-on-primary flex items-center justify-center text-2xl font-bold mx-auto">
-          H
-        </div>
-        <h2 className="text-xl font-bold text-on-surface pt-2">한신대 스마트 LMS</h2>
-        <p className="text-xs text-on-surface-muted leading-relaxed">
-          포털 아이디로 로그인하시면<br />
-          {release ? '과제 마감과 새 공지를 알려 드려요.' : '과제 마감 알림과 AI 공지 요약을 제공합니다.'}
-        </p>
-      </div>
+    <div className="flex-1 overflow-y-auto no-scrollbar px-5 pt-8 pb-10 bg-surface-container">
+      <h1 className="text-[24px] leading-[32px] font-bold text-on-surface break-keep max-w-[250px]">과제 마감, 놓치지 않게 알려 줄게요</h1>
+      <p className="mt-2 text-body-m text-on-surface-muted break-keep">학교 포털 계정 하나로 LMS와 종합정보를 함께 불러와요.</p>
 
-      {notice && (
-        <div className="p-3.5 bg-soon-container border border-amber-200 dark:border-amber-900/60 rounded-xl text-xs text-soon font-medium leading-relaxed">
-          {notice}
-        </div>
-      )}
+      {notice && <div className="mt-4 p-4 bg-soon-container rounded-control text-body-m text-soon break-keep">{notice}</div>}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-3 bg-surface p-4 rounded-2xl border border-outline-variant">
-          <div>
-            <label className="text-xs font-bold text-on-surface-variant block mb-1">아이디 (ID)</label>
+      <form onSubmit={handleSubmit} className="mt-8 space-y-8">
+        <label className="block text-body-m text-on-surface-muted">
+          아이디
+          <input
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            placeholder="포털 아이디"
+            value={userId}
+            onChange={e => {
+              setUserId(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            disabled={isBusy}
+            className={field}
+          />
+        </label>
+        <div className="relative">
+          <label className="block text-body-m text-on-surface-muted">
+            비밀번호
             <input
-              type="text"
-              placeholder="포털 아이디를 입력하세요"
-              value={userId}
+              type={showPw ? 'text' : 'password'}
+              autoComplete="current-password"
+              placeholder="포털 비밀번호"
+              value={userPw}
               onChange={e => {
-                setUserId(e.target.value);
+                setUserPw(e.target.value);
                 if (errorMessage) setErrorMessage(null);
               }}
               disabled={isBusy}
-              className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2.5 text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600 disabled:opacity-50"
+              className={`${field} pr-12`}
             />
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-on-surface-variant block mb-1">비밀번호 (PW)</label>
-            <div className="relative flex items-center">
-              <input
-                type={showPw ? 'text' : 'password'}
-                placeholder="비밀번호를 입력하세요"
-                value={userPw}
-                onChange={e => {
-                  setUserPw(e.target.value);
-                  if (errorMessage) setErrorMessage(null);
-                }}
-                disabled={isBusy}
-                className="w-full bg-surface-container border border-outline-variant rounded-xl pl-3 pr-9 py-2.5 text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600 disabled:opacity-50"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPw(!showPw)}
-                className="absolute right-2.5 text-on-surface-muted hover:text-zinc-600 dark:hover:text-zinc-300"
-              >
-                {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-          </div>
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowPw(!showPw)}
+            aria-label={showPw ? '비밀번호 숨기기' : '비밀번호 보기'}
+            className="absolute right-0 bottom-0.5 w-12 h-12 flex items-center justify-center text-on-surface-muted"
+          >
+            {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+          </button>
+        </div>
 
           {/* 로그인 옵션 분리: 아이디 저장 & 자동 로그인 유지 (디버그 빌드만) */}
           {!release && (
@@ -188,51 +180,28 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             )}
           </div>
           )}
-        </div>
 
-        {/* 로그인 실패 에러 메시지 표시 */}
-        {errorMessage && (
-          <div className="flex items-start space-x-2.5 p-3.5 bg-urgent-container border border-red-200 dark:border-red-900/50 rounded-xl text-urgent text-xs transition-all">
-            <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <span className="font-medium leading-relaxed">{errorMessage}</span>
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={isBusy}
-          className="w-full py-3.5 bg-primary text-on-primary font-bold text-xs rounded-xl active:scale-98 transition-all disabled:opacity-50 flex items-center justify-center space-x-2"
-        >
-          {isBusy ? (
-            <>
-              <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white dark:text-zinc-900" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-              <span>로그인 확인 중...</span>
-            </>
-          ) : (
-            <span>로그인 및 시작하기</span>
+        <div className="space-y-2">
+          {errorMessage && (
+            <p role="alert" className="p-3.5 bg-urgent-container rounded-control text-body-m text-urgent break-keep">
+              {errorMessage}
+            </p>
           )}
-        </button>
-
-        {onBrowseNews && (
-          <button
-            type="button"
-            onClick={onBrowseNews}
-            disabled={isBusy}
-            className="w-full py-3 disabled:opacity-50 text-xs font-bold text-primary bg-primary-container rounded-xl"
-          >
-            로그인 없이 학교 소식 보기
+          <button type="submit" disabled={isBusy} className="w-full min-h-[52px] bg-primary text-on-primary text-body-l font-bold rounded-control disabled:opacity-50">
+            {isBusy ? '로그인 확인 중이에요' : '로그인'}
           </button>
-        )}
-
-        <p className="text-xs text-center text-on-surface-muted">
-          * 입력하신 계정 정보는 외부 서버에 전송되지 않으며 기기 내부에만 안전하게 암호화 보관됩니다.
-        </p>
+          {onBrowseNews && (
+            <button type="button" onClick={onBrowseNews} disabled={isBusy} className="w-full min-h-12 text-body-l font-semibold text-primary disabled:opacity-50">
+              로그인 없이 학교 소식 보기
+            </button>
+          )}
+        </div>
       </form>
+
+      <div className="mt-6 p-4 bg-surface-container-high rounded-control text-body-m text-on-surface break-keep">
+        <b className="block font-semibold">학생이 만든 비공식 앱이에요</b>
+        학교가 운영하지 않아요. 비밀번호는 이 휴대폰에만 암호화해서 저장하고, 학교 로그인에만 써요.
+      </div>
     </div>
   );
 };

@@ -95,7 +95,7 @@ export const SubjectDot: React.FC<{ index: number }> = ({ index }) => (
 export const Sheet: React.FC<{ title: string; onClose: () => void; children: React.ReactNode }> = ({ title, onClose, children }) => {
   useBackHandler(true, onClose);
   return (
-    <div data-no-tab-swipe className="fixed inset-0 z-40 max-w-md mx-auto flex flex-col justify-end">
+    <div data-no-tab-swipe className="fixed inset-0 !mt-0 z-40 max-w-md mx-auto flex flex-col justify-end">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div role="dialog" aria-label={title} className="relative bg-surface-container rounded-t-sheet px-5 pt-3 pb-8">
         <div className="flex items-center justify-between">

@@ -140,6 +140,8 @@ body {
 /* 과목 색: 번호는 utils/timetable.ts 의 colorIndex, 묶음은 설정(subjectTheme). 가장 가까운 data-subject-theme 을 따름 */
 :root, [data-subject-theme='soft'] { --s0: #fbd9d3; --s1: #ffe9c7; --s2: #eeeebb; --s3: #d5ecd9; --s4: #e6dff7; --s5: #d4e8f5; --s6: #ffdfc6; --s7: #f3d9ec; --s-ink: #191f28; }
 .dark, .dark [data-subject-theme='soft'] { --s0: #54291f; --s1: #4d3a17; --s2: #42421a; --s3: #1f4229; --s4: #37295a; --s5: #1b3d50; --s6: #55331a; --s7: #4a2541; --s-ink: #f1f2f4; }
+[data-subject-theme='clear'] { --s0: #ff9d8c; --s1: #ffc55c; --s2: #cbd24e; --s3: #77d18c; --s4: #b7a0f7; --s5: #78c1f5; --s6: #ffa765; --s7: #ee97d4; --s-ink: #191f28; }
+.dark[data-subject-theme='clear'], .dark [data-subject-theme='clear'] { --s0: #e58474; --s1: #dfa844; --s2: #b0b63f; --s3: #5fb574; --s4: #a089e2; --s5: #5fa8dc; --s6: #e08d4e; --s7: #d17fb8; --s-ink: #14171c; }
 [data-subject-theme='vivid'] { --s0: #b4443a; --s1: #9c5a0c; --s2: #75690f; --s3: #2f7440; --s4: #6b4bb5; --s5: #2c68ad; --s6: #a84d12; --s7: #97417f; --s-ink: #fff; }
 [data-subject-theme='one'] { --s0: rgb(var(--primary) / 0.16); --s1: rgb(var(--primary) / 0.16); --s2: rgb(var(--primary) / 0.16); --s3: rgb(var(--primary) / 0.16); --s4: rgb(var(--primary) / 0.16); --s5: rgb(var(--primary) / 0.16); --s6: rgb(var(--primary) / 0.16); --s7: rgb(var(--primary) / 0.16); --s-ink: rgb(var(--on-surface)); }
 [data-subject-theme='gray'] { --s0: rgb(var(--surface-container-high)); --s1: rgb(var(--surface-container-high)); --s2: rgb(var(--surface-container-high)); --s3: rgb(var(--surface-container-high)); --s4: rgb(var(--surface-container-high)); --s5: rgb(var(--surface-container-high)); --s6: rgb(var(--surface-container-high)); --s7: rgb(var(--surface-container-high)); --s-ink: rgb(var(--on-surface)); }

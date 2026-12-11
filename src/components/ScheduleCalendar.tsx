@@ -67,7 +67,7 @@ export const ScheduleCalendar: React.FC<{
     const closed = i.deadlineMs <= nowMs;
     const end = i.long ? '' : closed ? '지남' : until > 0 ? `${until}일 뒤 시작` : left === 0 ? '오늘 마감' : `${left}일 남음`;
     return (
-      <button key={i.id} onClick={() => onOpen(i)} className="w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left">
+      <button key={i.id} onClick={() => onOpen(i)} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
         <span className="flex-1 min-w-0">
           <span className="block text-body-l font-semibold text-on-surface break-keep">{i.title}</span>
           <span className="block text-body-s text-on-surface-muted">
@@ -84,7 +84,7 @@ export const ScheduleCalendar: React.FC<{
     <div className="space-y-3">
       <div className="bg-surface-container border border-outline-variant rounded-card px-3 pt-1 pb-3">
         <div className="flex items-center pl-1">
-          <b className="flex-1 text-[19px] font-bold text-on-surface">
+          <b className="flex-1 text-[18px] font-bold text-on-surface">
             {month.getFullYear()}년 {month.getMonth() + 1}월
           </b>
           {(monthOffset !== 0 || sel !== today) && (
@@ -125,7 +125,7 @@ export const ScheduleCalendar: React.FC<{
                 className="relative h-14 pt-0.5 flex flex-col items-center"
               >
                 <b
-                  className={`w-[30px] h-[30px] leading-[30px] rounded-full text-body-m !leading-[30px] tabular-nums ${
+                  className={`w-[30px] h-[30px] leading-[28px] rounded-full text-body-m !leading-[28px] tabular-nums ${
                     isToday
                       ? 'bg-primary text-on-primary font-bold'
                       : isSel

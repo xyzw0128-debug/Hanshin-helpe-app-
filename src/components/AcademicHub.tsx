@@ -40,13 +40,27 @@ const SCREEN_ICONS: Partial<Record<AcademicScreen, React.ComponentType<{ classNa
 /** 길게 누르면 잠깐 보여 주는 동안의 시간 */
 const PEEK_MS = 3000;
 
-/**
- * 가려진 값: hidden이면 •••, 길게 누르면 그 값만 3초 보여 줌 (docs/ia-redesign.md 6)
- */
-export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = ({ hidden, children }) => {
+/** 가려진 값 */
+const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = ({ hidden, children }) =>
+  hidden ? (
+    <span aria-label="가려진 값, 칸을 길게 눌러 보기" className="tracking-widest">
+      •••
+    </span>
+  ) : (
+    <>{children}</>
+  );
+
+/** 가려 둔 칸: 칸 어디든 길게 누르면 그 칸의 값만 3초 보여 줌. 누르면 이동하는 칸은 onClick을 넘김 */
+const PeekBox: React.FC<{ hidden: boolean; className: string; onClick?: () => void; children: (masked: boolean) => React.ReactNode }> = ({
+  hidden,
+  className,
+  onClick,
+  children,
+}) => {
   const [peek, setPeek] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout>>();
   const peekTimer = useRef<ReturnType<typeof setTimeout>>();
+  const startPos = useRef({ x: 0, y: 0 });
   useEffect(
     () => () => {
       clearTimeout(pressTimer.current);
@@ -63,8 +77,6 @@ export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = 
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
-  const startPos = useRef({ x: 0, y: 0 });
-  if (!hidden) return <>{children}</>;
   const start = (e: React.PointerEvent) => {
     startPos.current = { x: e.clientX, y: e.clientY };
     clearTimeout(pressTimer.current);
@@ -72,14 +84,15 @@ export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = 
       setPeek(true);
       clearTimeout(peekTimer.current);
       peekTimer.current = setTimeout(() => setPeek(false), PEEK_MS);
-      // 길게 누른 뒤 손을 떼며 생기는 클릭은 바깥 줄(화면 이동 버튼)로 넘기지 않음.
-      // 보여 준 값의 폭이 달라져 손가락이 이 글자 밖에 있어도 막히도록 창 전체에서 한 번 가로챔
+      // 길게 누른 뒤 손을 떼며 생기는 클릭으로 화면이 넘어가지 않게, 손을 뗀 직후의 클릭 한 번만 막음
       const swallow = (ev: Event) => {
         ev.stopPropagation();
         ev.preventDefault();
       };
       window.addEventListener('click', swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 1000);
+      const release = () => setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 100);
+      window.addEventListener('pointerup', release, { once: true });
+      window.addEventListener('pointercancel', release, { once: true });
     }, 450);
   };
   const cancel = () => clearTimeout(pressTimer.current);
@@ -87,18 +100,14 @@ export const Masked: React.FC<{ hidden: boolean; children: React.ReactNode }> = 
   const move = (e: React.PointerEvent) => {
     if (Math.abs(e.clientX - startPos.current.x) > 10 || Math.abs(e.clientY - startPos.current.y) > 10) cancel();
   };
+  const Tag = onClick ? 'button' : 'div';
+  const press = hidden
+    ? { onPointerDown: start, onPointerMove: move, onPointerUp: cancel, onPointerCancel: cancel, onContextMenu: (e: React.MouseEvent) => e.preventDefault() }
+    : {};
   return (
-    <span
-      aria-label={peek ? undefined : '가려진 값, 길게 눌러 보기'}
-      onPointerDown={start}
-      onPointerMove={move}
-      onPointerUp={cancel}
-      onPointerCancel={cancel}
-      onContextMenu={e => e.preventDefault()}
-      className={peek ? undefined : 'select-none tracking-widest text-on-surface-muted'}
-    >
-      {peek ? children : '•••'}
-    </span>
+    <Tag onClick={onClick} {...press} className={`${className} ${hidden ? 'select-none' : ''}`}>
+      {children(hidden && !peek)}
+    </Tag>
   );
 };
 
@@ -266,17 +275,19 @@ export const AcademicHub: React.FC<{
     );
   }
 
-  const row = 'w-full min-h-[60px] px-4 py-2.5 flex items-center gap-3 text-left';
+  const row = 'w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left';
   return (
     <div className="space-y-3">
       {total && (
-        <div className="p-4 bg-surface-container border border-outline-variant rounded-card">
+        <PeekBox hidden={hidden} className="p-4 bg-surface-container border border-outline-variant rounded-card">
+          {masked => (
+            <>
           <p className="text-body-m text-on-surface-muted">졸업까지</p>
-          <p className="text-[40px] leading-[48px] font-bold tracking-[-0.03em] text-primary">
-            <Masked hidden={hidden}>{total.remaining > 0 ? `${total.remaining}학점` : '다 채웠어요'}</Masked>
+          <p className="text-[36px] leading-[44px] font-bold tracking-[-0.03em] text-primary">
+            <Masked hidden={masked}>{total.remaining > 0 ? `${total.remaining}학점` : '다 채웠어요'}</Masked>
           </p>
           {hidden ? (
-            <p className="text-body-m text-on-surface-muted break-keep">가려 뒀어요. 점 세 개를 길게 누르면 3초만 보여요.</p>
+            <p className="text-body-m text-on-surface-muted break-keep">가려 뒀어요. 이 칸을 길게 누르면 3초만 보여요.</p>
           ) : (
             <>
               <p className="text-body-m text-on-surface-muted break-keep">
@@ -299,7 +310,9 @@ export const AcademicHub: React.FC<{
               )}
             </>
           )}
-        </div>
+            </>
+          )}
+        </PeekBox>
       )}
       {hidden && (
         <button onClick={onReveal} className="w-full min-h-[52px] rounded-control bg-primary text-on-primary text-body-l font-bold">
@@ -323,18 +336,22 @@ export const AcademicHub: React.FC<{
           {ACADEMIC_SCREENS.filter(s => s.id !== 'rules').map(s => {
             const Icon = SCREEN_ICONS[s.id];
             return (
-              <button key={s.id} onClick={() => onOpen(s.id)} className={row}>
+              <PeekBox key={s.id} hidden={hidden && !!values[s.id]} onClick={() => onOpen(s.id)} className={row}>
+                {masked => (
+                  <>
                 {Icon && <Icon className="w-[22px] h-[22px] text-primary flex-none" />}
                 <span className="flex-1 min-w-0">
                   <span className="block text-body-l font-semibold text-on-surface">{s.label}</span>
                   {values[s.id] && (
                     <span className="block text-body-m text-on-surface-muted">
-                      <Masked hidden={hidden}>{values[s.id]}</Masked>
+                      <Masked hidden={masked}>{values[s.id]}</Masked>
                     </span>
                   )}
                 </span>
                 <ChevronRight className="w-[18px] h-[18px] text-on-surface-muted flex-none" />
-              </button>
+                  </>
+                )}
+              </PeekBox>
             );
           })}
         </Card>
