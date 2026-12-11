@@ -137,7 +137,7 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
             disabled={!pushOn}
           />
         ))}
-        <p className="px-4 py-2.5 text-[11px] text-zinc-400 leading-relaxed">홈페이지 게시판은 앱을 열어 동기화할 때 확인해요.</p>
+        <p className="px-4 py-2.5 text-label-s text-on-surface-muted leading-relaxed">홈페이지 게시판은 앱을 열어 동기화할 때 확인해요.</p>
       </div>
 
       <SectionTitle>백그라운드 확인</SectionTitle>
@@ -150,12 +150,12 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
           disabled={!pushOn}
         />
         <div className={`flex items-center justify-between gap-3 px-4 py-3 ${!bgOn || !pushOn ? 'opacity-50' : ''}`}>
-          <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">확인 주기</span>
+          <span className="text-sm font-semibold text-on-surface">확인 주기</span>
           <select
             value={config.syncIntervalMinutes || 30}
             onChange={e => onUpdate({ syncIntervalMinutes: Number(e.target.value) })}
             disabled={!bgOn || !pushOn}
-            className="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-900 dark:text-white font-medium"
+            className="bg-surface border border-outline-variant rounded-xl px-2.5 py-1.5 text-xs text-on-surface font-medium"
           >
             {isDebugBuild() && <option value={1}>1분 (디버그 테스트)</option>}
             <option value={15}>15분</option>
@@ -166,19 +166,19 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
         </div>
         <div className="px-4 py-3 space-y-1.5">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-zinc-500 flex items-center gap-1">
+            <span className="text-on-surface-muted flex items-center gap-1">
               최근 상태
-              <button onClick={refreshBgStatus} className="p-0.5 text-zinc-400" aria-label="상태 새로고침">
+              <button onClick={refreshBgStatus} className="p-0.5 text-on-surface-muted" aria-label="상태 새로고침">
                 <RefreshCw className="w-3 h-3" />
               </button>
             </span>
-            <span className="font-bold text-zinc-700 dark:text-zinc-300">{bgStatusText}</span>
+            <span className="font-bold text-on-surface-variant">{bgStatusText}</span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="text-zinc-500">마지막 실행</span>
-            <span className="text-zinc-600 dark:text-zinc-400 font-mono text-[11px]">{bgStatus?.lastSyncTime || '-'}</span>
+            <span className="text-on-surface-muted">마지막 실행</span>
+            <span className="text-on-surface-variant font-mono text-label-s">{bgStatus?.lastSyncTime || '-'}</span>
           </div>
-          <p className="text-[11px] text-zinc-400 leading-relaxed pt-1">
+          <p className="text-label-s text-on-surface-muted leading-relaxed pt-1">
             PC에서 LMS를 쓰는 중에 로그아웃되지 않도록, 백그라운드에서는 세션이 만료되면 다시 로그인하지 않고 건너뜁니다.
           </p>
         </div>

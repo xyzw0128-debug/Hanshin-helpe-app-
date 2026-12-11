@@ -5,7 +5,44 @@ import { HOMEPAGE_BOARDS, noticeViewUrl } from '../services/homepageScraper';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { useBackHandler } from '../services/backNav';
 import { useNow } from '../hooks/useNow';
-import { Chips, EmptyBox, matchesQuery } from './LmsView';
+import { matchesQuery } from './LmsView';
+import { EmptyBox } from './ui';
+
+/** 거르기 칩 */
+export function Chips<T extends string>({
+  options,
+  active,
+  onChange,
+  label,
+}: {
+  options: Array<{ id: T; label: string }>;
+  active: T;
+  onChange: (id: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1.5">
+      {options.map(o => {
+        const on = o.id === active;
+        return (
+          <button
+            key={o.id}
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(o.id)}
+            className={`px-2.5 py-1 rounded-full text-label-s font-bold transition-colors ${
+              on
+                ? 'bg-primary text-on-primary'
+                : 'bg-surface-container border border-outline-variant text-on-surface-muted'
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 // ---------- 소식 > 학교 공지 (홈페이지 게시판) ----------
 
@@ -56,7 +93,7 @@ export const SchoolNoticeList: React.FC<{
       </div>
       {/* 게시판별 새 글 알림 (기본 꺼짐, docs/ia-redesign.md 결정 5) */}
       {!alertBoards || !onToggleAlert ? null : board === 'all' ? (
-        <p className="px-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+        <p className="px-1 text-label-s font-semibold text-on-surface-muted">
           새 글 알림:{' '}
           {alertBoards.length === 0
             ? '꺼져 있어요. 게시판을 고르면 켤 수 있어요'
@@ -68,8 +105,8 @@ export const SchoolNoticeList: React.FC<{
           aria-pressed={alertBoards.includes(board)}
           className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold ${
             alertBoards.includes(board)
-              ? 'bg-hs-50 dark:bg-hs-950/60 text-hs-700 dark:text-hs-300'
-              : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400'
+              ? 'bg-primary-container text-primary'
+              : 'bg-surface-container border border-outline-variant text-on-surface-muted'
           }`}
         >
           {alertBoards.includes(board) ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
@@ -80,21 +117,21 @@ export const SchoolNoticeList: React.FC<{
       {shown.length === 0 ? (
         <EmptyBox text={q ? '검색 결과가 없어요.' : loaded ? '공지가 없어요.' : emptyHint || '학교 공지를 아직 불러오지 않았어요. 위에서 당겨 새로고침해 주세요.'} />
       ) : (
-        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
+        <div className="bg-surface-container rounded-2xl border border-outline-variant divide-y divide-outline-variant overflow-hidden">
           {shown.map(n => (
             <button
               key={`${n.boardId}_${n.artclNo}`}
               onClick={() => openExternal(noticeViewUrl(n))}
               className="w-full px-4 py-3 text-left active:bg-zinc-50 dark:active:bg-zinc-800/60"
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                {n.pinned && <Pin className="w-3 h-3 text-hs-700 dark:text-hs-300" />}
-                <span className="text-hs-700 dark:text-hs-300 font-bold">{boardName(n.boardId)}</span>
+              <div className="flex items-center gap-1.5 text-label-s font-semibold text-on-surface-muted">
+                {n.pinned && <Pin className="w-3 h-3 text-primary" />}
+                <span className="text-primary font-bold">{boardName(n.boardId)}</span>
                 <span>{n.dateStr}</span>
                 {n.author && <span className="truncate">· {n.author}</span>}
                 <ExternalLink className="w-3 h-3 ml-auto flex-shrink-0 opacity-60" />
               </div>
-              <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug mt-0.5 break-keep">{n.title}</div>
+              <div className="text-sm font-bold text-on-surface leading-snug mt-0.5 break-keep">{n.title}</div>
             </button>
           ))}
         </div>
@@ -119,8 +156,8 @@ export const formatRange = (i: ScheduleItem) => (i.startDate === i.endDate ? md(
 const ScheduleRow: React.FC<{ item: ScheduleItem; onOpen: (i: ScheduleItem) => void }> = ({ item, onOpen }) => (
   <button onClick={() => onOpen(item)} className="w-full px-4 py-3 text-left flex items-center gap-3 active:bg-zinc-50 dark:active:bg-zinc-800/60">
     <div className="flex-1 min-w-0">
-      <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug break-keep">{item.title}</div>
-      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mt-0.5">
+      <div className="text-sm font-bold text-on-surface leading-snug break-keep">{item.title}</div>
+      <div className="text-label-s font-semibold text-on-surface-muted mt-0.5">
         {formatRange(item)} · {item.source === 'homepage' ? '학사일정' : '종합정보'}
       </div>
     </div>
@@ -139,7 +176,7 @@ const Group: React.FC<{ title: string; items: ScheduleItem[]; onOpen: (i: Schedu
     <div className="space-y-1.5">
       <button
         onClick={() => collapsible && setOpen(!open)}
-        className="w-full flex items-center justify-between px-1 text-xs font-black text-zinc-600 dark:text-zinc-300"
+        className="w-full flex items-center justify-between px-1 text-xs font-bold text-on-surface-variant"
       >
         <span>
           {title} {items.length}
@@ -147,39 +184,12 @@ const Group: React.FC<{ title: string; items: ScheduleItem[]; onOpen: (i: Schedu
         {collapsible && <ChevronDown className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`} />}
       </button>
       {open && (
-        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
+        <div className="bg-surface-container rounded-2xl border border-outline-variant divide-y divide-outline-variant overflow-hidden">
           {items.map(i => (
             <ScheduleRow key={i.id} item={i} onOpen={onOpen} />
           ))}
         </div>
       )}
-    </div>
-  );
-};
-
-export const ScheduleList: React.FC<{
-  items: ScheduleItem[];
-  query?: string;
-  onOpen: (i: ScheduleItem) => void;
-  emptyHint?: string;
-}> = ({ items, query, onOpen, emptyHint }) => {
-  const nowMs = useNow().getTime();
-  const q = (query || '').trim();
-  const filtered = q ? items.filter(i => matchesQuery({ title: i.title, courseNm: '' }, q)) : items;
-  const g = groupSchedule(filtered, nowMs);
-  // 지난 일정은 최근 60일만
-  const pastCut = todayIso(nowMs - 60 * 24 * 60 * 60 * 1000);
-  const past = g.past.filter(i => i.endDate >= pastCut);
-  const longOnes = [...g.ongoing, ...g.upcoming].filter(i => i.long);
-  if (filtered.length === 0 || g.ongoing.length + g.upcoming.length + past.length === 0) {
-    return <EmptyBox text={q ? '검색 결과가 없어요.' : emptyHint || '일정을 아직 불러오지 않았어요. 학사일정은 LMS 새로고침, 신청 기간은 학사 새로고침 때 받아요.'} />;
-  }
-  return (
-    <div className="space-y-4">
-      <Group title="진행 중" items={g.ongoing.filter(i => !i.long)} onOpen={onOpen} />
-      <Group title="예정" items={g.upcoming.filter(i => !i.long)} onOpen={onOpen} />
-      <Group title="오래 열려 있는 기간" items={longOnes} onOpen={onOpen} collapsible />
-      <Group title="지난 일정 (60일)" items={past} onOpen={onOpen} collapsible />
     </div>
   );
 };
@@ -204,28 +214,28 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div role="dialog" aria-label={item.title} className="relative bg-white dark:bg-zinc-900 rounded-t-3xl p-5 pb-8 space-y-4 shadow-2xl">
+      <div role="dialog" aria-label={item.title} className="relative bg-surface-container rounded-t-sheet p-5 pb-8 space-y-4">
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] font-bold text-hs-700 dark:text-hs-300">
+            <div className="text-label-s font-bold text-primary">
               {item.source === 'homepage' ? '학사일정' : '종합정보 신청·조회 기간'} · {status}
             </div>
-            <h3 className="text-base font-black text-zinc-900 dark:text-white leading-snug mt-0.5 break-keep">{item.title}</h3>
+            <h3 className="text-base font-bold text-on-surface leading-snug mt-0.5 break-keep">{item.title}</h3>
           </div>
-          <button onClick={onClose} aria-label="닫기" className="p-1 text-zinc-400">
+          <button onClick={onClose} aria-label="닫기" className="p-1 text-on-surface-muted">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="text-sm text-zinc-700 dark:text-zinc-200 space-y-1">
+        <div className="text-sm text-on-surface-variant space-y-1">
           <div>
             기간 <b>{item.startDate === item.endDate ? item.startDate : `${item.startDate} ~ ${item.endDate}`}</b>
           </div>
           {!closed && (
-            <div className="text-xs text-zinc-500">
+            <div className="text-xs text-on-surface-muted">
               {daysLeft <= 0 ? '오늘 18시 마감' : `마감까지 ${daysLeft}일`} (시간 정보가 없어 종료일 18시 기준)
             </div>
           )}
-          {item.source === 'hsctis' && <div className="text-xs text-zinc-500">신청은 종합정보시스템에서 해요.</div>}
+          {item.source === 'hsctis' && <div className="text-xs text-on-surface-muted">신청은 종합정보시스템에서 해요.</div>}
         </div>
         {children}
         {!closed && (
@@ -235,7 +245,7 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
                 alert(e?.message || '캘린더를 열 수 없습니다.')
               )
             }
-            className="w-full py-3 rounded-2xl bg-hs-700 dark:bg-hs-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            className="w-full py-3 rounded-2xl bg-primary text-on-primary text-xs font-bold flex items-center justify-center gap-1.5"
           >
             <CalendarPlus className="w-4 h-4" /> 캘린더에 마감 추가
           </button>

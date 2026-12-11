@@ -4,12 +4,12 @@ import { Toggle } from './Toggle';
 
 /** 설정·알림 설정 화면이 같이 쓰는 줄·묶음 모양 */
 export const sectionClass =
-  'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm divide-y divide-zinc-100 dark:divide-zinc-800';
+  'bg-surface-container border border-outline-variant rounded-2xl divide-y divide-outline-variant';
 export const smallButtonClass =
-  'px-3 py-2 text-xs font-bold rounded-xl bg-hs-700 dark:bg-hs-500 text-white disabled:opacity-40 whitespace-nowrap';
+  'px-3 py-2 text-xs font-bold rounded-xl bg-primary text-on-primary disabled:opacity-40 whitespace-nowrap';
 
 export const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <h3 className="text-[11px] font-black text-zinc-400 dark:text-zinc-500 px-1 pt-1">{children}</h3>
+  <h3 className="text-label-s font-bold text-on-surface-muted px-1 pt-1">{children}</h3>
 );
 
 export const ToggleRow: React.FC<{
@@ -21,8 +21,8 @@ export const ToggleRow: React.FC<{
 }> = ({ title, description, checked, onChange, disabled }) => (
   <div className={`flex items-center justify-between gap-3 px-4 py-3 ${disabled ? 'opacity-50' : ''}`}>
     <div className="min-w-0">
-      <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>
-      {description && <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{description}</div>}
+      <div className="text-sm font-semibold text-on-surface">{title}</div>
+      {description && <div className="text-label-s text-on-surface-muted mt-0.5">{description}</div>}
     </div>
     <Toggle checked={checked} onChange={onChange} label={title} disabled={disabled} />
   </div>
@@ -37,11 +37,11 @@ export const NavRow: React.FC<{ title: string; description?: string; value?: str
 }) => (
   <button onClick={onClick} className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left">
     <div className="min-w-0">
-      <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>
-      {description && <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{description}</div>}
+      <div className="text-sm font-semibold text-on-surface">{title}</div>
+      {description && <div className="text-label-s text-on-surface-muted mt-0.5">{description}</div>}
     </div>
     <span className="flex items-center gap-1 flex-shrink-0">
-      {value && <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">{value}</span>}
+      {value && <span className="text-xs font-bold text-on-surface-muted">{value}</span>}
       <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
     </span>
   </button>
@@ -64,8 +64,8 @@ export const CheckRow: React.FC<{ title: string; ok: boolean; okText: string; ba
         <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
       )}
       <div className="min-w-0">
-        <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>
-        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{ok ? okText : badText}</div>
+        <div className="text-sm font-semibold text-on-surface">{title}</div>
+        <div className="text-label-s text-on-surface-muted mt-0.5">{ok ? okText : badText}</div>
       </div>
     </div>
     {!ok && (

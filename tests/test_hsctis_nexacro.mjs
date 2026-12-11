@@ -29,6 +29,8 @@ import {
   mergeDayTimetable,
   SUBJECT_PALETTE,
 } from '../src/components/AcademicView.js';
+// window를 흉내 내기 전에 불러와 둠 (브라우저면 뒤로가기 이벤트를 등록하는 모듈)
+import '../src/services/backNav.ts';
 import {
   LmsScraperService,
   isEmergencyNotice,
@@ -2198,12 +2200,11 @@ console.log('\nTest 35: Debug log redaction...');
 }
 
 // -------------------------------------------------------------
-// Test 36: 자료실(tab4) 수집 + 홈 카드 설정 정리
+// Test 36: 자료실(tab4) 수집
 // -------------------------------------------------------------
-console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
+console.log('\nTest 36: Materials (tab4) parsing...');
 {
   const { LmsScraperService } = await import('../src/services/lmsScraper.js');
-  const { normalizeHomeCards, DEFAULT_HOME_CARDS } = await import('../src/utils/homeCards.ts');
 
   const harPath = harFile('lms.hs.ac.kr_Archive [26-10-02 18-36-01].har');
   if (fs.existsSync(harPath)) {
@@ -2215,26 +2216,7 @@ console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
     assert.ok(todo.materials.every(m => m.id.includes('_material_')));
   }
 
-  // 기본 순서 (docs/ia-redesign.md 3.1): 오늘 수업 → 요약 → 마감 임박 → 안 읽은 공지 → 학교 일정 → 퀵허브
-  assert.deepStrictEqual(
-    DEFAULT_HOME_CARDS.filter(c => c.enabled).map(c => c.id),
-    ['todayClasses', 'summaryChips', 'deadlines', 'recentNotices', 'upcomingSchedule', 'quickHub']
-  );
-  // 저장된 순서 유지, 알 수 없는 카드 제거, 빠진 카드는 꺼진 채로 뒤에 추가
-  const normalized = normalizeHomeCards([
-    { id: 'deadlines', enabled: true },
-    { id: 'unknownCard', enabled: true },
-    { id: 'todayClasses', enabled: false },
-  ]);
-  assert.strictEqual(normalized[0].id, 'deadlines');
-  assert.strictEqual(normalized[1].id, 'todayClasses');
-  assert.strictEqual(normalized[1].enabled, false);
-  assert.ok(!normalized.some(c => c.id === 'unknownCard'));
-  assert.strictEqual(normalized.length, DEFAULT_HOME_CARDS.length);
-  assert.ok(normalized.slice(2).every(c => c.enabled === false));
-  assert.strictEqual(normalizeHomeCards(undefined).length, DEFAULT_HOME_CARDS.length);
-
-  console.log('  -> Test 36 Materials & home cards PASSED');
+  console.log('  -> Test 36 Materials PASSED');
 }
 
 // -------------------------------------------------------------
@@ -2555,8 +2537,10 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   // 탭 안에서 위로: 과목 상세를 닫은 뒤 뒤로가기가 그 상세를 다시 열지 않음
   const { upNavHistory, parentView, restoreView } = await import('../src/utils/navHistory.ts');
   const tt = v('classes', 'all', 'grades', 'timetable');
-  assert.deepStrictEqual(parentView(detail), courses);
-  assert.strictEqual(parentView(courses), null, '과목 목록은 수업 탭의 루트');
+  assert.deepStrictEqual(parentView(detail), tt, '과목 상세의 위는 시간표');
+  assert.strictEqual(parentView(tt), null, '시간표는 수업 탭의 루트');
+  assert.strictEqual(parentView(v('academics', 'all', 'schedule')), null, '학사 일정은 루트');
+  assert.strictEqual(parentView(v('academics', 'all', 'hub')), null, '내 학사도 루트');
   assert.deepStrictEqual(upNavHistory([v('home'), tt, courses], detail, courses), [v('home'), tt], '기록 끝의 과목 목록을 꺼냄');
   assert.deepStrictEqual(upNavHistory([v('home')], detail, courses), [v('home')], '홈을 거쳐 왔으면 기록 그대로');
   // 뒤로가기는 돌아갈 탭의 화면만 되돌리고 다른 탭이 기억하는 과목 상세는 유지
@@ -2570,18 +2554,18 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.deepStrictEqual(rt('todo:assignments'), { view: { tab: 'todo', todoSub: 'assignments' } }, 'itemId 없으면 목록만');
   assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news', newsSub: 'notices' }, item: 'notice' });
   assert.deepStrictEqual(rt('news:notices', 'n1'), rt('lms:notices', 'n1'));
-  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'news', newsSub: 'schedule' }, item: 'schedule' }, '옛 학사일정 알림 → 소식 > 일정');
-  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'news', newsSub: 'schedule' } });
+  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'academics', academic: 'schedule' }, item: 'schedule' }, '학사일정 알림 → 학사 > 일정');
+  assert.deepStrictEqual(rt('news:schedule', 'hp_schedule_9'), rt('academics:schedule', 'hp_schedule_9'), '예약돼 있는 마감 알림의 옛 이름');
   assert.deepStrictEqual(rt('academics:record'), { view: { tab: 'academics', academic: 'record' } });
-  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'hub' } }, '모르는 학사 화면은 허브');
-  assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'hub' } }, '하위 없으면 학사 허브');
+  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'schedule' } }, '모르는 학사 화면은 일정');
+  assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'schedule' } }, '하위 없으면 일정');
   assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'news', newsSub: 'school' }, item: 'school' });
   assert.deepStrictEqual(rt('home', 'hp_274_1'), rt('news:school', 'hp_274_1'), '옛 홈페이지 새 글 알림(home + hp_*)');
   assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes', classesSub: 'timetable', courseId: null } });
   assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
   assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
   assert.deepStrictEqual(rt('todo'), { view: { tab: 'todo', todoSub: 'all' } }, '하위 없이 할 일 → 전체');
-  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'notices' } });
+  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'all' } });
   assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
@@ -2608,13 +2592,18 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(backNav.canGoBack(), false, '홈에서는 네이티브가 두 번 눌러 종료');
 
   // LMS 검색: 띄어 쓴 낱말이 모두 제목·과목명에 있으면 일치 (대소문자·띄어쓰기 무시)
-  const { matchesQuery, sortTodoRows } = await import('../src/components/LmsView.tsx');
-  // 할 일 정렬: 진행 중 마감 빠른 순 → 지난 항목 최근 순, 마감 없는 항목은 각 묶음 맨 아래
-  const row = (id, active, ms) => ({ id, active, ms });
-  assert.deepStrictEqual(
-    sortTodoRows([row('p1', false, 10), row('n1', true, Infinity), row('a2', true, 20), row('pn', false, Infinity), row('a1', true, 5), row('n2', true, NaN), row('p2', false, 30)]).map(r => r.id),
-    ['a1', 'a2', 'n1', 'n2', 'p2', 'p1', 'pn']
-  );
+  const { matchesQuery } = await import('../src/components/LmsView.tsx');
+  // 할 일 묶음: 오늘 / 7일 안 / 그 뒤·마감 없음 / 마감 지난 일(최근 순) / 끝낸 일
+  {
+    const { buildJobs, groupJobs } = await import('../src/components/TodoAgenda.tsx');
+    const at = (d, h = 23) => new Date(2026, 11, 11 + d, h, 0).toISOString();
+    const a = (id, d, isSubmitted = false) => ({ id, type: 'assignment', courseId: 'C', courseNm: '과목', title: id, deadlineStr: '', deadlineDate: d === null ? null : at(d), isSubmitted });
+    const now = new Date(2026, 11, 11, 9).getTime();
+    const g = groupJobs(buildJobs([a('week', 6), a('past2', -5), a('later', 7), a('none', null), a('today', 0), a('tomorrow', 1), a('past1', -1), a('done', -2, true)], [], now), now);
+    assert.deepStrictEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(j => j.id)])), {
+      today: ['today'], week: ['tomorrow', 'week'], later: ['later', 'none'], overdue: ['past1', 'past2'], done: ['done'],
+    });
+  }
   const it = { title: 'Python 프로그래밍 과제 2', courseNm: '컴퓨터 개론' };
   assert.ok(matchesQuery(it, 'python 과제'));
   assert.ok(matchesQuery(it, '컴퓨터개론'), '과목명 띄어쓰기 무시');
@@ -3530,20 +3519,10 @@ console.log('\nTest 53: School schedule alerts by category...');
 }
 
 // -------------------------------------------------------------
-// Test 54: 홈 카드 — 졸업 학점 카드 정리, 다가오는 학교 일정 (화면 개편 7단계)
+// Test 54: 오늘 화면의 다가오는 학교 일정 (화면 개편 7단계)
 // -------------------------------------------------------------
-console.log('\nTest 54: Home cards...');
+console.log('\nTest 54: Upcoming schedule...');
 {
-  const hc = await import('../src/utils/homeCards.ts');
-  const saved = [{ id: 'deadlines', enabled: true }, { id: 'graduation', enabled: true }, { id: 'todayClasses', enabled: false }];
-  assert.strictEqual(hc.hadGraduationCard(saved), true);
-  assert.strictEqual(hc.hadGraduationCard([{ id: 'graduation', enabled: false }]), false, '꺼 둔 사용자는 안내 안 함');
-  const norm = hc.normalizeHomeCards(saved);
-  assert.ok(!norm.some(c => c.id === 'graduation'), '졸업 카드는 지움');
-  assert.deepStrictEqual(norm.slice(0, 2).map(c => c.id), ['deadlines', 'todayClasses'], '기존 순서 유지');
-  assert.strictEqual(norm.find(c => c.id === 'upcomingSchedule').enabled, false, '기존 사용자에게 새 카드는 꺼진 채 추가');
-  assert.strictEqual(hc.normalizeHomeCards(null).find(c => c.id === 'upcomingSchedule').enabled, true, '새 사용자는 켜짐');
-
   const sch = await import('../src/utils/schedule.ts');
   const now = new Date(2026, 10, 28, 12).getTime();
   const it = (id, s, e, long = false) => ({ id, title: id, startDate: s, endDate: e, source: 'homepage', deadlineMs: new Date(e + 'T18:00:00').getTime(), long });
@@ -3556,15 +3535,86 @@ console.log('\nTest 54: Home cards...');
     it('past', '2026-11-20', '2026-11-27'),
   ];
   assert.deepStrictEqual(sch.upcomingForHome(items, now).map(i => i.id), ['ending', 'soon']);
-  console.log('  -> Test 54 Home cards PASSED');
+  console.log('  -> Test 54 Upcoming schedule PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 56: 먼저 볼 것 판정, 학교 공지 읽음, 시간표–LMS 과목 연결, 다음 수업, 달력 줄
+// -------------------------------------------------------------
+console.log('\nTest 56: New screens rules...');
+{
+  const { noticeReason, needsConfirm } = await import('../src/utils/noticeReason.ts');
+  const why = (title, courseId = 'C1') => noticeReason({ title, courseId });
+  assert.strictEqual(why('12월 14일 휴강 안내'), '휴강·수업 변경');
+  assert.strictEqual(why('이번 주 ZOOM 수업으로 진행합니다'), '휴강·수업 변경');
+  assert.strictEqual(why('과제 3 제출기한 연장'), '마감 변경');
+  assert.strictEqual(why('기말고사 범위'), '시험');
+  assert.strictEqual(why('강의실 변경 공지'), '장소·시간 변경');
+  assert.strictEqual(why('[긴급] 확인 바랍니다'), '긴급');
+  assert.strictEqual(why('중요한 자료 올립니다'), null);
+  assert.strictEqual(why('과제 2 제출 안내'), null);
+  assert.strictEqual(why('온라인 강의 시스템 휴강 안내', 'PORTAL_LMS'), null, 'LMS 전체 공지는 해당 없음');
+  const nowMs = new Date(2026, 11, 11, 9).getTime();
+  const n = { id: 'n1', courseId: 'C1', title: '휴강 안내', dateStr: '2026.12.10' };
+  assert.strictEqual(needsConfirm(n, new Set(), nowMs), true);
+  assert.strictEqual(needsConfirm(n, new Set(['n1']), nowMs), false, '확인하면 빠짐');
+  assert.strictEqual(needsConfirm({ ...n, dateStr: '2026.10.01' }, new Set(), nowMs), false, '오래된 공지는 올리지 않음');
+
+  const sr = await import('../src/utils/schoolRead.ts');
+  const from = sr.initialSchoolReadFrom(nowMs);
+  assert.strictEqual(from, '20261208');
+  const sn = (artclNo, dateStr) => ({ boardId: '274', artclNo, title: 't', dateStr });
+  const st = { schoolReadFrom: from, schoolReads: { '274_3': true, '274_1': false } };
+  assert.strictEqual(sr.isSchoolRead(sn('0', '2026.12.07'), st), true, '기준일 전 글은 읽음');
+  assert.strictEqual(sr.isSchoolRead(sn('1', '2026.12.07'), st), false, '직접 안 읽음으로 돌린 글');
+  assert.strictEqual(sr.isSchoolRead(sn('2', '2026.12.10'), st), false);
+  assert.strictEqual(sr.isSchoolRead(sn('3', '2026.12.10'), st), true);
+  assert.deepStrictEqual(sr.pruneSchoolReads(st.schoolReads, [sn('3', '')]), { '274_3': true });
+
+  const { matchCourse } = await import('../src/utils/courseMatch.ts');
+  const c = (course_id, course_nm, prof_nm = '') => ({ course_id, course_nm, prof_nm, class_no: '1' });
+  const cs = [c('1', '운영체제', '김'), c('2', '데이터베이스 (01분반)', '이'), c('3', '영어회화', '박'), c('4', '영어회화', '최'), c('5', '컴퓨터구조및설계', '정')];
+  const m = (subjectNm, profNm = '') => matchCourse({ subjectNm, profNm }, cs)?.course_id ?? null;
+  assert.strictEqual(m('운영 체제'), '1');
+  assert.strictEqual(m('데이터베이스'), '2');
+  assert.strictEqual(m('영어회화', '최'), '4', '같은 이름이면 교수로');
+  assert.strictEqual(m('영어회화'), null, '어느 분반인지 모르면 잇지 않음');
+  assert.strictEqual(m('컴퓨터구조'), '5');
+  assert.strictEqual(m('채플'), null);
+
+  const { subjectColors } = await import('../src/utils/subjectTheme.ts');
+  const col = subjectColors(cs, ['운영체제', '데이터베이스', '컴퓨터구조', '자료구조', '채플'].map(subjectNm => ({ subjectNm, profNm: '' })));
+  assert.strictEqual(new Set(col.bySubject.values()).size, 5, '과목 색이 겹치지 않음');
+  assert.strictEqual(col.bySubject.get('채플'), 8);
+  assert.strictEqual(col.byCourse.get('1'), col.bySubject.get('운영체제'), '이어진 LMS 과목은 같은 색');
+  assert.strictEqual(new Set(col.byCourse.values()).size, 5);
+
+  const { nextClass } = await import('../src/components/TimetableBoard.tsx');
+  const slot = (dayOfWeek, startMinutes, endMinutes, subjectNm) => ({ id: subjectNm, dayOfWeek, startMinutes, endMinutes, subjectNm, profNm: '', classroom: '', timeStr: '', period: 1, startTime: '', endTime: '' });
+  const tt = [slot(5, 600, 675, '금요일'), slot(1, 540, 615, '월요일')];
+  const nx = (h, mi) => { const r = nextClass(tt, new Date(2026, 11, 11, h, mi)); return [r.item.subjectNm, r.inDays, r.ongoing]; };
+  assert.deepStrictEqual(nx(9, 0), ['금요일', 0, false]);
+  assert.deepStrictEqual(nx(10, 30), ['금요일', 0, true]);
+  assert.deepStrictEqual(nx(12, 0), ['월요일', 3, false]);
+  assert.strictEqual(nextClass([], new Date()), null);
+
+  const { assignLanes } = await import('../src/components/ScheduleCalendar.tsx');
+  assert.deepStrictEqual(assignLanes([{ from: 1, to: 5 }, { from: 2, to: 3 }, { from: 4, to: 6 }, { from: 6, to: 7 }]).map(r => r.lane), [0, 1, 1, 0]);
+
+  const { buildNewsRows } = await import('../src/components/NewsInbox.tsx');
+  const state = { notices: [n, { ...n, id: 'n2', title: '자료', courseNm: '과목' }], homepage: { notices: { 274: [sn('2', '2026.12.10')] } }, ...st };
+  assert.deepStrictEqual(buildNewsRows(state, new Set(['n2']), 'all', nowMs).map(r => [r.key, r.read, r.pinned]), [['n1', false, true], ['n2', true, false], ['school_274_2', false, false]]);
+  assert.strictEqual(buildNewsRows(state, new Set(), 'school', nowMs).length, 1);
+  assert.strictEqual(buildNewsRows(state, new Set(), 'notices', nowMs).length, 2);
+  console.log('  -> Test 56 New screens rules PASSED');
 }
 
 // ============================================================================
-// Test 55: 디자인 토큰 — 색 역할 짝 명도 대비 (테마 색 5개 × 라이트·다크), 마감 단계 판정
+// Test 55: 디자인 토큰 — 색 역할 짝 명도 대비 (라이트·다크), 마감 단계 판정
 // ============================================================================
 console.log('\nTest 55: Design token contrast & urgency...');
 {
-  const { THEME_COLORS, SHADES } = await import('../src/utils/themeColor.ts');
+  const { DEFAULT_GRAY, SHADES } = await import('../src/utils/themeColor.ts');
   const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const block = sel => {
     const m = css.match(new RegExp(`(^|\\n)${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`));
@@ -3593,28 +3643,25 @@ console.log('\nTest 55: Design token contrast & urgency...');
     ['on-done', 'done', 4.5], ['done', 'done-container', 4.5], ['done', 'surface-container', 4.5],
   ];
   const failures = [];
-  for (const theme of THEME_COLORS) {
-    const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(theme.colors[sh])]));
-    for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
-      const resolve = name => {
-        const v = vars[name];
-        assert.ok(v, `${mode}: --${name} 정의 없음`);
-        const ref = v.match(/^var\(--(zinc-\d+)\)$/);
-        if (ref) return zinc[ref[1]];
-        const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
-        assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
-        return nums;
-      };
-      for (const [fg, bg, min] of PAIRS) {
-        const r = ratio(resolve(fg), resolve(bg));
-        if (r < min) failures.push(`${theme.id}/${mode}: ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`);
-      }
+  const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(DEFAULT_GRAY[sh])]));
+  for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
+    const resolve = name => {
+      const v = vars[name];
+      assert.ok(v, `${mode}: --${name} 정의 없음`);
+      const ref = v.match(/^var\(--(zinc-\d+)\)$/);
+      if (ref) return zinc[ref[1]];
+      const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
+      assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
+      return nums;
+    };
+    for (const [fg, bg, min] of PAIRS) {
+      const r = ratio(resolve(fg), resolve(bg));
+      if (r < min) failures.push(`${mode}: ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`);
     }
   }
   assert.deepStrictEqual(failures, [], '대비 부족:\n' + failures.join('\n'));
-  // 기본 :root 회색은 기본 테마 색과 같아야 함 (첫 화면 깜빡임 방지)
-  const def = THEME_COLORS.find(t => t.id === 'soft-violet');
-  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(def.colors[sh]).join(' '), `--zinc-${sh}`);
+  // 기본 :root 회색은 DEFAULT_GRAY 와 같아야 함 (첫 화면 깜빡임 방지)
+  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(DEFAULT_GRAY[sh]).join(' '), `--zinc-${sh}`);
 
   const { urgencyOf } = await import('../src/utils/urgency.ts');
   const now = new Date(2026, 10, 29, 9).getTime();
@@ -3630,7 +3677,7 @@ console.log('\nTest 55: Design token contrast & urgency...');
 }
 
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (55/55)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (56/56)');
 console.log('======================================================\n');
 
 

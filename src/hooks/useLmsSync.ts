@@ -14,6 +14,7 @@ import {
 } from '../services/backgroundSync';
 import { buildReminderItems } from '../utils/lmsItems';
 import { buildScheduleAlertReminders } from '../utils/schedule';
+import { noticeReason } from '../utils/noticeReason';
 import { syncHomepage, HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -454,15 +455,14 @@ export function useLmsSync(
       if (pushNotices.length === 1) {
         const n = pushNotices[0];
         NotificationService.sendLocalNotification(
-          `${n.isUrgent ? '🚨 긴급: ' : '📢 '}[${n.courseNm}] 새 공지사항`,
+          `${noticeReason(n) ? `[${noticeReason(n)}] ` : '📢 '}${n.courseNm} 새 공지`,
           `${n.title}\n${n.summaryLines[0] || ''}`,
           n.id,
           { open: 'news:notices', itemId: n.id }
         );
       } else if (pushNotices.length > 1) {
-        const urgent = pushNotices.some(n => n.isUrgent);
         NotificationService.sendLocalNotification(
-          `${urgent ? '🚨 ' : '📢 '}LMS 새 공지 ${pushNotices.length}건`,
+          `📢 LMS 새 공지 ${pushNotices.length}건`,
           `${pushNotices[0].title} 외 ${pushNotices.length - 1}건`,
           `bundle_${pushNotices.map(n => n.id).join('|')}`,
           { open: 'news:notices' }
@@ -483,6 +483,8 @@ export function useLmsSync(
         notifiedPeriodIds: latest.notifiedPeriodIds ?? activeState.notifiedPeriodIds,
         homepage: latest.homepage ?? activeState.homepage,
         readNoticeIds: latestReadIds.filter(id => noticeIdSet.has(id)),
+        schoolReads: latest.schoolReads ?? activeState.schoolReads,
+        schoolReadFrom: latest.schoolReadFrom ?? activeState.schoolReadFrom,
         materials: allMaterials,
         profile: {
           ...(activeState.profile || {}),

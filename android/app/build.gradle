@@ -30,6 +30,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
+        // 시험판: 원래 앱 옆에 따로 설치되는 확인용 빌드 (scripts/build-trial.sh). 서명은 디버그 키, 배포에 쓰지 말 것
+        trial {
+            initWith release
+            applicationIdSuffix ".trial"
+            versionNameSuffix "-trial"
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
     }
 }
 
