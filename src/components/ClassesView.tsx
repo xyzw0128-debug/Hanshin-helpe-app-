@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, RefreshCw, Search, Settings } from 'lucide-react';
-import { AppStateData, AssignmentItem, Course, NoticeItem } from '../types';
+import { AppStateData, AssignmentItem, Course, LectureItem, NoticeItem } from '../types';
 import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
 import { matchCourse } from '../utils/courseMatch';
 import { mergeDayTimetable } from '../utils/timetable';
@@ -8,6 +8,8 @@ import { openExternal } from '../services/appShell';
 import { LMS_BASE } from '../services/lmsAuth';
 import { CourseNotices, LinkRow } from './NewsInbox';
 import { TodoAgenda } from './TodoAgenda';
+import { lectureAttendance } from '../utils/lectureAttendance';
+import { useNow } from '../hooks/useNow';
 import { Card, EmptyBox, Section } from './ui';
 
 const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
@@ -57,7 +59,33 @@ export const ClassesHeader: React.FC<{
   );
 };
 
-/** 과목 상세 한 장: 시간·강의실 → 할 일 → 공지 → 자료실 */
+/** 온라인 강의 출석: LMS 진도 100%를 들음으로 센 요약. 온라인 강의가 있는 과목에만 붙임 */
+const OnlineAttendance: React.FC<{ lectures: LectureItem[] }> = ({ lectures }) => {
+  const nowMs = useNow().getTime();
+  const a = useMemo(() => lectureAttendance(lectures, nowMs), [lectures, nowMs]);
+  const cell = (label: string, n: number, tone?: string) => (
+    <div className="flex-1 py-3 text-center">
+      <p className={`text-num ${tone || 'text-on-surface'}`}>{n}</p>
+      <p className="text-body-s text-on-surface-muted">{label}</p>
+    </div>
+  );
+  return (
+    <Section title="온라인 출석" note={a.rate === null ? undefined : `마감 지난 강의 ${a.rate}% 들음`}>
+      <div className="bg-surface-container border border-outline-variant rounded-card">
+        <div className="flex divide-x divide-outline-variant">
+          {cell('들음', a.attended)}
+          {cell('놓침', a.missed, a.missed > 0 ? 'text-urgent' : undefined)}
+          {cell('남음', a.remaining)}
+        </div>
+        <p className="px-4 py-2.5 border-t border-outline-variant text-body-s text-on-surface-muted break-keep">
+          LMS 학습 진도가 100%인 강의를 들음으로 셌어요. 실제 출석 인정은 교수님 출석부와 다를 수 있어요.
+        </p>
+      </div>
+    </Section>
+  );
+};
+
+/** 과목 상세 한 장: 시간·강의실 → 온라인 출석 → 할 일 → 공지 → 자료실 */
 export const CourseDetail: React.FC<{
   state: AppStateData;
   courseId: string;
@@ -71,6 +99,7 @@ export const CourseDetail: React.FC<{
     const mine = (state.academicData?.timetable || []).filter(t => !t.unscheduled && matchCourse(t, state.courses)?.course_id === courseId);
     return [1, 2, 3, 4, 5, 6].flatMap(d => mergeDayTimetable(mine.filter(t => t.dayOfWeek === d)));
   }, [state.academicData?.timetable, state.courses, courseId]);
+  const courseLectures = useMemo(() => state.lectures.filter(l => l.courseId === courseId), [state.lectures, courseId]);
   if (!course) return <EmptyBox text="과목을 찾을 수 없어요. 이번 학기 수강 목록에서 빠졌을 수 있어요." />;
   const materials = (state.materials || []).filter(m => m.courseId === courseId);
   return (
@@ -88,11 +117,12 @@ export const CourseDetail: React.FC<{
           <p className="text-on-surface-muted">시간표와 이어진 시간이 없어요</p>
         )}
       </div>
+      {courseLectures.length > 0 && <OnlineAttendance lectures={courseLectures} />}
       <Section title="할 일">
         <TodoAgenda
           compact
           assignments={state.assignments.filter(a => a.courseId === courseId)}
-          lectures={state.lectures.filter(l => l.courseId === courseId)}
+          lectures={courseLectures}
           colors={colors}
           onOpenAssignment={onOpenAssignment}
         />

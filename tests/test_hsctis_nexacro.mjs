@@ -4022,8 +4022,65 @@ public class Main {
   console.log('  -> Test 59 Java/TS school notice parity PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 60: 온라인 강의 출석 요약 (과목 상세). 진도 100% = 들음, 종료시한 지남 + 100% 아님 = 놓침, 나머지 = 남음
+// -------------------------------------------------------------
+console.log('\nTest 60: Online lecture attendance summary...');
+{
+  const { lectureAttendance } = await import('../src/utils/lectureAttendance.ts');
+  const { LmsScraperService } = await import('../src/services/lmsScraper.ts');
+  const lec = (title, end, pct) => ({
+    id: title, courseId: 'C', courseNm: '과목', title: `${title}(${pct}%)`, periodStr: end ? `(종료시한 : ${end})` : '',
+    statusInfo: '', isAttended: pct >= 100, timeStr: `${pct}%`, progressPercent: pct,
+  });
+  const now = new Date(2026, 9, 2, 18, 0).getTime(); // 10월 2일 18:00
+  const list = [
+    lec('1주', '2026.09.07 23:59:59', 0), // 놓침
+    lec('2주', '2026.09.14 23:59:59', 100), // 들음(지난 강의)
+    lec('3주', '2026.10.02 17:59:59', 40), // 방금 지남 → 놓침
+    lec('4주', '2026.10.02 18:00:01', 40), // 아직 → 남음
+    lec('5주', '2026.10.20 23:59:59', 100), // 미리 다 들음 → 들음, 비율엔 안 셈
+    lec('보충', '', 0), // 마감 없음 → 남음
+  ];
+  assert.deepStrictEqual(lectureAttendance(list, now), { total: 6, attended: 2, missed: 2, remaining: 2, rate: 33 });
+  // 비율은 내림: 놓친 강의가 있으면 100%가 되지 않음
+  const many = Array.from({ length: 300 }, (_, i) => lec(`w${i}`, '2026.09.01 23:59:59', i === 0 ? 0 : 100));
+  assert.strictEqual(lectureAttendance(many, now).rate, 99);
+  assert.deepStrictEqual(lectureAttendance([], now), { total: 0, attended: 0, missed: 0, remaining: 0, rate: null });
+  assert.strictEqual(lectureAttendance([list[3], list[4]], now).rate, null, '마감 지난 강의가 없으면 비율 없음');
+
+  // 실제 todo 'all' 응답(HAR 2026-10-02)으로: 과목별 합이 전체와 맞고, 미완료(incomplete) 목록의 강의가 모두 '놓침'
+  const harPath = harFile('lms.hs.ac.kr_Archive [26-10-02 18-36-01].har');
+  if (fs.existsSync(harPath)) {
+    const har = JSON.parse(fs.readFileSync(harPath, 'utf8'));
+    const todos = har.log.entries.filter(e => e.request.url.includes('doTodoList.dunet'));
+    const entry = type => todos.find(e => (e.request.postData?.text || '').includes(`to_do_type=${type}`));
+    const pick = type => entry(type).response.content.text;
+    const harNow = new Date(entry('all').startedDateTime).getTime(); // all 요청 시각 기준
+    const all = LmsScraperService.parseTodoListHtml(pick('all'), [], new Set()).lectures;
+    const missedIds = new Set(LmsScraperService.parseTodoListHtml(pick('incomplete'), [], new Set()).lectures.map(l => l.id));
+    assert.ok(all.length > 0 && missedIds.size > 0);
+    const s = lectureAttendance(all, harNow);
+    assert.strictEqual(s.attended + s.missed + s.remaining, all.length);
+    const byCourse = [...new Set(all.map(l => l.courseId))].map(c => lectureAttendance(all.filter(l => l.courseId === c), harNow));
+    assert.ok(byCourse.length > 1, '과목이 여러 개로 나뉨');
+    assert.strictEqual(byCourse.reduce((n, x) => n + x.missed, 0), s.missed);
+    assert.strictEqual(new Set(all.map(l => l.id)).size, all.length, 'all 목록에 같은 id 없음');
+    // 양방향: 놓침으로 센 강의 = 서버의 기한 지난 미완료(incomplete) 목록
+    assert.deepStrictEqual(all.filter(l => lectureAttendance([l], harNow).missed).map(l => l.id).sort(), [...missedIds].sort());
+    for (const id of missedIds) {
+      const l = all.find(x => x.id === id);
+      assert.ok(l, `incomplete 강의가 all에도 있음: ${id}`);
+      assert.strictEqual(lectureAttendance([l], harNow).missed, 1, `incomplete 강의는 놓침: ${id}`);
+    }
+  } else {
+    console.log('  (HAR 없음 → 실제 응답 확인 건너뜀)');
+  }
+  console.log('  -> Test 60 Online lecture attendance PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (59/59)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (60/60)');
 console.log('======================================================\n');
 
 
