@@ -26,7 +26,7 @@
   - 오프라인 미리보기(가짜 데이터)로 소식·설정 화면, 자동 켜기, 끄면 글 지우기 확인
   - Gemini Neon 리뷰 8개 모두 반영: 토글 때 전체 동기화로 새 글 알림이 사라짐, 동시 실행 경합, effect 의존성, 2쪽 옛 글에 오늘 날짜가 붙음, 학과를 못 찾은 학생의 '내 학과만 보기'가 목록을 비움, readBaseline 정리, 끈 출처 알림을 누르면 빈 게시판, 검색 결과의 빈 구분자
   - 실제 사이트 확인(12-12, 앱 파서 그대로, 종류별 1번씩): 학교 뉴스·생활관·AI·SW 카드형(날짜 없음 확인)·경제금융 학사·도서관·SW사업단 공지·프로그램·일자리 공지·채용·학보 모두 정상. www·hslib·job은 서버가 중간 인증서(Sectigo DV R36)를 안 보내 Node에선 검증을 끄고 확인 → 휴대폰 앱(CapacitorHttp)에서 되는지는 9a-3 전에 에뮬레이터로
-- [x] 9a-3 앱이 꺼져 있을 때 알림: 워커 + `SchoolNoticeParser.java`, TS/Java 일치 테스트(Test 59), 본 글 번호 맞추기 (커밋 전)
+- [x] 9a-3 앱이 꺼져 있을 때 알림: 워커 + `SchoolNoticeParser.java`, TS/Java 일치 테스트(Test 59), 본 글 번호 맞추기, 로컬 커밋 7516464
   - `SchoolNoticeChecker.java`: 알림 켠 출처만, 2시간 간격(디버그 테스트 주기에선 그 주기), 쿠키 직접 안 넣음, LMS 세션이 없어도 확인. 3건 넘으면 묶음, 한 건은 `hp_{출처}_{번호}`로 열기
   - 본 번호: 앱 → `setSchoolAlerts({sources, lastSeen})`(워커는 큰 값, 뺀 출처 기록 지움), 앱은 알리기 전 `getSchoolSeen()` 이하를 뺌. 앱의 lastSeenArtclNo는 그대로(카드형 '처음 본 날' 때문). 학교 새 글은 '푸시 전체' 스위치만 따름
   - **인증서**: www·hslib·job은 중간 인증서(Sectigo DV R36)를 안 보내 새 프로세스에서 SSLHandshakeException(LMS·SSO·swuniv에 먼저 접속하면 성공). 기존 앱의 '로그인 없이 학교 소식 보기'도 첫 실행에 실패하던 버그. 사용자 승인으로 `res/raw/sectigo_dv_r36.pem`을 hs.ac.kr 전용 신뢰 앵커로 추가(network_security_config, lms가 보낸 인증서, 2036-03 만료)
