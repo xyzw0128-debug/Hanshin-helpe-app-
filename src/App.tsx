@@ -94,6 +94,8 @@ const loadHsctis = () =>
     HsctisScraperService: scraper.HsctisScraperService,
   }));
 
+const loadUcheck = () => import('./services/ucheckScraper');
+
 const CREDENTIALS_REJECTED_NOTICE =
   '저장된 비밀번호가 맞지 않아 로그아웃했어요. 포털 비밀번호를 바꿨다면 새 비밀번호로 로그인해 주세요. (여러 번 틀리면 포털 계정이 잠길 수 있어요)';
 
@@ -683,6 +685,32 @@ export const App: React.FC = () => {
   // ---------- 학사 동기화 ----------
   const academicSyncFailedRef = useRef(false);
 
+  /** 전자출결 과목별·주차별 출석 (9b-2). 이 계정 상태에 붙이므로 받는 사이 로그아웃·계정 전환이면 버림 */
+  const classAttendanceBusyRef = useRef(false);
+  const refreshClassAttendance = () => {
+    const userAtStart = configRef.current?.userId;
+    if (!userAtStart || classAttendanceBusyRef.current) return;
+    classAttendanceBusyRef.current = true;
+    Promise.all([loadUcheck(), loadHsctis()])
+      .then(([m, h]) => m.fetchClassAttendance(h.HsctisAuthService.getStudentNo()))
+      .then(courses => {
+        const cur = stateRef.current;
+        if (!cur.academicData || configRef.current?.userId !== userAtStart) return;
+        const prev = cur.academicData.classAttendance?.courses || [];
+        // 빈 목록은 덮어쓰지 않음(학기 전환·서버 이상), 주차별만 실패한 과목은 이전 주차 기록 유지
+        if (!courses.length && prev.length) return;
+        const merged = courses.map(c => (c.weeks ? c : { ...c, weeks: prev.find(p => p.lectureNo === c.lectureNo)?.weeks ?? null }));
+        const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, classAttendance: { fetchedAt: Date.now(), courses: merged } } };
+        stateRef.current = nextState;
+        setState(nextState);
+        saveAppState(nextState);
+      })
+      .catch(e => debugLog('ucheck', '전자출결 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
+      .finally(() => {
+        classAttendanceBusyRef.current = false;
+      });
+  };
+
   const handleSyncAcademic = async () => {
     if (!config?.userId || !config?.userPw) {
       showToast('로그인을 위해 아이디와 비밀번호를 먼저 입력해주세요.');
@@ -719,6 +747,7 @@ export const App: React.FC = () => {
         recordChanges: fetched.recordChanges ?? prev?.recordChanges,
         majorRequests: fetched.majorRequests ?? prev?.majorRequests,
         applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
+        classAttendance: prev?.classAttendance,
       };
       const nextState: AppStateData = {
         ...stateRef.current,
@@ -738,6 +767,9 @@ export const App: React.FC = () => {
         academicData.applicationPeriods
       ).catch(e => console.warn('Reminder sync failed', e));
       academicSyncFailedRef.current = false;
+      // 전자출결(강의실 출석): 종합정보 로그인이 남긴 SSO 세션으로 이어서 받음. 시간표 표시를 늦추지 않게 기다리지 않고,
+      // 실패하면 이전 값 유지 (비밀번호로 다시 로그인하지 않음)
+      refreshClassAttendance();
       debugLog('academic', '학사 동기화 완료', {
         semesters: academicData.gradeSummary?.semesters.length ?? 0,
         timetableSlots: academicData.timetable.length,

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, RefreshCw, Search, Settings } from 'lucide-react';
-import { AppStateData, AssignmentItem, Course, LectureItem, NoticeItem } from '../types';
+import { AppStateData, AssignmentItem, ClassAttendance, ClassAttendStatus, Course, LectureItem, NoticeItem } from '../types';
 import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
 import { matchCourse } from '../utils/courseMatch';
 import { mergeDayTimetable } from '../utils/timetable';
@@ -9,8 +9,9 @@ import { LMS_BASE } from '../services/lmsAuth';
 import { CourseNotices, LinkRow } from './NewsInbox';
 import { TodoAgenda } from './TodoAgenda';
 import { lectureAttendance } from '../utils/lectureAttendance';
+import { CLASS_STATUS_LABEL, matchClassAttendance } from '../utils/classAttendance';
 import { useNow } from '../hooks/useNow';
-import { Card, EmptyBox, Section } from './ui';
+import { Card, EmptyBox, Fold, Section } from './ui';
 
 const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -85,7 +86,60 @@ const OnlineAttendance: React.FC<{ lectures: LectureItem[] }> = ({ lectures }) =
   );
 };
 
-/** 과목 상세 한 장: 시간·강의실 → 온라인 출석 → 할 일 → 공지 → 자료실 */
+const STATUS_TONE: Partial<Record<ClassAttendStatus, string>> = { absent: 'text-urgent', late: 'text-soon', early: 'text-soon' };
+const hhmm = (v: string) => (/^\d{4}$/.test(v) ? `${v.slice(0, 2)}:${v.slice(2)}` : v);
+const ymd = (v: string) => {
+  if (!/^\d{8}$/.test(v)) return v;
+  const d = new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8));
+  if (d.getMonth() !== +v.slice(4, 6) - 1 || d.getDate() !== +v.slice(6, 8)) return v; // 없는 날짜는 원문 그대로
+  return `${d.getMonth() + 1}월 ${d.getDate()}일(${DAY_NAMES[d.getDay()]})`;
+};
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** 강의실 출석: 전자출결 과목별 횟수 + 주차별 기록(펼치기). 종합정보 새로고침 때 함께 받음 */
+const ClassAttendanceSection: React.FC<{ record: ClassAttendance; fetchedAt: number }> = ({ record, fetchedAt }) => {
+  const cell = (label: string, n: number, tone?: string) => (
+    <div className="flex-1 py-3 text-center">
+      <p className={`text-num ${n > 0 && tone ? tone : 'text-on-surface'}`}>{n}</p>
+      <p className="text-body-s text-on-surface-muted">{label}</p>
+    </div>
+  );
+  // 지난 수업과 휴강만 (아직 안 한 수업은 출결이 비어 있음)
+  const weeks = (record.weeks || []).filter(w => w.status !== null);
+  return (
+    <Section title="강의실 출석" note={`전자출결 ${clock(fetchedAt)} 기준`}>
+      <div className="space-y-2">
+        <div className="bg-surface-container border border-outline-variant rounded-card flex divide-x divide-outline-variant">
+          {cell('출석', record.attend)}
+          {cell('지각', record.late, 'text-soon')}
+          {cell('조퇴', record.early, 'text-soon')}
+          {cell('결석', record.absent, 'text-urgent')}
+        </div>
+        {weeks.length > 0 && (
+          <Fold title={`주차별 보기 (${weeks.length}회)`}>
+            {weeks.map((w, i) => (
+              <div key={`${w.week}-${w.cls}-${i}`} className="px-4 py-2.5 flex items-center gap-3 text-body-m">
+                <span className="w-10 flex-none text-on-surface-muted">{w.week}주</span>
+                <span className="flex-1 min-w-0 text-on-surface truncate">
+                  {ymd(w.date)} {hhmm(w.start)}
+                </span>
+                <span className={`flex-none font-semibold ${(w.status && STATUS_TONE[w.status]) || 'text-on-surface'}`}>
+                  {w.status ? CLASS_STATUS_LABEL[w.status] : ''}
+                </span>
+              </div>
+            ))}
+          </Fold>
+        )}
+        {record.weeks === null && <p className="px-1 text-body-s text-on-surface-muted">주차별 기록은 받지 못했어요. 다음 새로고침 때 다시 받아요.</p>}
+      </div>
+    </Section>
+  );
+};
+
+/** 과목 상세 한 장: 시간·강의실 → 강의실 출석 → 온라인 출석 → 할 일 → 공지 → 자료실 */
 export const CourseDetail: React.FC<{
   state: AppStateData;
   courseId: string;
@@ -100,6 +154,10 @@ export const CourseDetail: React.FC<{
     return [1, 2, 3, 4, 5, 6].flatMap(d => mergeDayTimetable(mine.filter(t => t.dayOfWeek === d)));
   }, [state.academicData?.timetable, state.courses, courseId]);
   const courseLectures = useMemo(() => state.lectures.filter(l => l.courseId === courseId), [state.lectures, courseId]);
+  const classRecord = useMemo(
+    () => matchClassAttendance(course, state.academicData?.classAttendance?.courses),
+    [course, state.academicData?.classAttendance]
+  );
   if (!course) return <EmptyBox text="과목을 찾을 수 없어요. 이번 학기 수강 목록에서 빠졌을 수 있어요." />;
   const materials = (state.materials || []).filter(m => m.courseId === courseId);
   return (
@@ -117,6 +175,9 @@ export const CourseDetail: React.FC<{
           <p className="text-on-surface-muted">시간표와 이어진 시간이 없어요</p>
         )}
       </div>
+      {classRecord && state.academicData?.classAttendance && (
+        <ClassAttendanceSection record={classRecord} fetchedAt={state.academicData.classAttendance.fetchedAt} />
+      )}
       {courseLectures.length > 0 && <OnlineAttendance lectures={courseLectures} />}
       <Section title="할 일">
         <TodoAgenda
