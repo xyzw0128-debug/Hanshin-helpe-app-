@@ -12,7 +12,7 @@ import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
 import { useLmsSync, syncDeadlineReminders } from './hooks/useLmsSync';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
-import { deptSourcesToEnable, followedSources } from './data/schoolSources';
+import { deptSourcesToEnable, followedSources, SCHOOL_SOURCES } from './data/schoolSources';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
@@ -22,6 +22,7 @@ import {
   restoreLmsSession,
   clearLmsSession,
   syncNotificationPrefs,
+  syncSchoolAlerts,
 } from './services/backgroundSync';
 import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
@@ -870,6 +871,14 @@ export const App: React.FC = () => {
       clearTimeout(t);
     };
   }, [followKey, hasConfig, noticesFetchedAt]);
+
+  // 앱이 꺼져 있을 때도 알리도록 워커에 알림 켠 출처와 본 글 번호를 넘김 (설정이 바뀌거나 새 글 기준이 오를 때)
+  const lastSeenKey = JSON.stringify(state.homepage?.lastSeenArtclNo || {});
+  useEffect(() => {
+    if (!hasConfig) return;
+    const on = new Set(configRef.current?.schoolBoardAlerts || []);
+    syncSchoolAlerts(SCHOOL_SOURCES.filter(s => on.has(s.id)), stateRef.current.homepage?.lastSeenArtclNo);
+  }, [followKey, hasConfig, lastSeenKey]);
 
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
     if (!config) return false;

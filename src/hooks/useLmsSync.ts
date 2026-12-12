@@ -8,6 +8,7 @@ import { NotificationService, sanitizeDiscordText } from '../services/notificati
 import { parseNoticeDate } from '../utils/date';
 import {
   getBackgroundSeenItems,
+  getBackgroundSchoolSeen,
   markBackgroundItemsSeen,
   saveLmsSession,
   syncNativeReminders,
@@ -112,8 +113,10 @@ export function useLmsSync(
       await saveAppState(next);
 
       // 학교 게시판 새 글: 학생이 소식 > 학교 공지에서 종을 켠 게시판만 (기본 모두 꺼짐)
+      // 앱이 꺼져 있던 사이 워커가 이미 알린 글(워커가 본 번호 이하)은 다시 알리지 않음
       const alertBoards = new Set(cfg.schoolBoardAlerts || []);
-      const toAlert = newNotices.filter(n => alertBoards.has(n.boardId));
+      const workerSeen = newNotices.length > 0 ? await getBackgroundSchoolSeen() : {};
+      const toAlert = newNotices.filter(n => alertBoards.has(n.boardId) && Number(n.artclNo) > (workerSeen[n.boardId] || 0));
       if (cfg.pushNotificationsEnabled !== false && toAlert.length > 3) {
         // 한꺼번에 많이 오면 한 번에 묶어 알림 → 학교 공지 목록
         NotificationService.sendLocalNotification(

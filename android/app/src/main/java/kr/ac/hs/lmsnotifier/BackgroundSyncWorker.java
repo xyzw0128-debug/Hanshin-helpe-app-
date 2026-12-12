@@ -131,6 +131,15 @@ public class BackgroundSyncWorker extends Worker {
         Context context = getApplicationContext();
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int interval = prefs.getInt(PREF_INTERVAL_MINUTES, 30);
+        // 학교 새 글: 공개 사이트라 LMS 세션이 없거나 만료돼도 확인 (알림을 켠 출처가 있을 때만)
+        if (prefs.getBoolean(PREF_ENABLED, true)) {
+            try {
+                long schoolInterval = isTestInterval(context, interval) ? interval * 60_000L : SchoolNoticeChecker.INTERVAL_MS;
+                SchoolNoticeChecker.run(context, prefs.getBoolean(PREF_NOTIFY_PUSH, true), schoolInterval);
+            } catch (Exception e) {
+                DebugLog.log(context, "school", "check error: " + e.getClass().getSimpleName());
+            }
+        }
         if (prefs.getBoolean(PREF_ENABLED, true) && isTestInterval(context, interval)) {
             // 실행 중인 자기 자신을 취소하지 않도록 APPEND_OR_REPLACE로 다음 실행을 이어 붙임
             scheduleTestRun(context, interval, ExistingWorkPolicy.APPEND_OR_REPLACE);

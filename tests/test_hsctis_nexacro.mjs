@@ -3890,8 +3890,140 @@ console.log('\nTest 58: Followed school sources...');
   console.log('  -> Test 58 Followed school sources PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 59: 백그라운드 워커(Java SchoolNoticeParser)와 앱(TS)의 학교 새 글 번호·제목·새 글 판단 일치
+//   번호가 다르면 앱이 꺼져 있을 때 워커가 알린 글을 앱이 다시 알리거나, 새 글을 놓침
+// -------------------------------------------------------------
+console.log('\nTest 59: Java SchoolNoticeParser matches TS school source parsers...');
+{
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const hp = await import('../src/services/homepageScraper.ts');
+  const ss = await import('../src/services/schoolSources.ts');
+  const { sourceById } = await import('../src/data/schoolSources.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+
+  const tr = (site, bbs, no, title, extra = '') => `<tr class="${extra === 'pin' ? '_artclNotice' : ''}"> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="/bbs/${site}/${bbs}/${no}/artclView.do" onclick="jf_viewArtcl('${site}', '${bbs}', '${no}')" class="artclLinkView"> <strong>${title}</strong> </a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.04</td> </tr>`;
+  const cases = [
+    // K2Web 표형: 고정 글, 엔티티, 유니코드 공백(NBSP·전각 공백), 이모지
+    { kind: 'k2', id: '274', body: `<table><tbody>${tr('kor', '274', '338900', '[학사]&nbsp;2027-1 수강신청 &amp; 정정', 'pin')}${tr('kor', '274', '338901', '　휴학 신청 &#128226; &#x27;안내&#x27;　')}${tr('kor', '274', '338899', '&lt;중요&gt; 졸업 &quot;사정&quot;')}</tbody></table>` },
+    // 언론 보도 (href '#', 넷째 인자) · 제목 칸에 <strong>이 없는 행 · 글이 아닌 행
+    { kind: 'k2', id: '278', body: `<table><tbody><tr><td>목록 없음</td></tr><tr><td class="_artclTdTitle"><a href="#" onclick="jf_viewArtcl('kor', '278', '338859', 'https://n.kr/v?a=1&amp;b=2')">[뉴스1] <span class="new">N</span>기사 제목</a></td></tr></tbody></table>` },
+    // 카드형 (미리보기 안의 표·li)
+    { kind: 'k2', id: 'aisw/3140', body: `<ul class="artclList"><li class=""> <a href="/bbs/aisw/3140/338632/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '338632')" class="artclLinkView"> <div class="artclInfo"> <div class="artclTitle"> [학생회] <strong>졸업요건 설명회 (11/24~25)</strong> </div> </div> <div class="artclContent"><table><tbody><tr><td>졸업</td></tr></tbody></table><ul><li>목록</li></ul></div></a></li>
+      <li><a href="/bbs/aisw/3140/338640/artclView.do" class="artclLinkView"><div class="artclTitle">href만 있는 글</div></a></li></ul>` },
+    // 맨 앞이 바로 행으로 시작 (JS split은 빈 앞조각이 생기고 Java split은 안 생김)
+    { kind: 'hslib', id: 'lib/notice', body: `<tr onclick="go_view('4976','default_notice_view');"> <th>157</th> <td class="text-left"> <a href="#link"> <span class='socialHSLIB'>공지</span>2027년&nbsp;2월 학위논문<br/>제출 안내<span class="icon_list_new">N</span> </a></td></tr>
+      <tr onclick="go_view('4700', 'default_notice_view');"> <th><img alt="공지"></th> <td class="text-left"> <a href="#link">&apos;서가&apos; 근로&#8231;장학생</a> </td></tr>` },
+    { kind: 'swNotice', id: 'sw/notice', body: `<table><tbody><tr class="even bo_notice"><td><a href="https://swuniv.hs.ac.kr/07_01/330?page=1"><span class="ti">새 고정 공지</span></a></td></tr>
+      <tr class="odd"><td><a href="/07_01/330"><span class="ti">새 고정 공지</span></a></td></tr><tr><td><a href="/07_01/326"><span class="ti">[홍보] 해커톤 &amp; 캠프</span></a></td></tr></tbody></table>` },
+    { kind: 'swProgram', id: 'sw/program', body: `<div class="banner"><a href="?wr_id=1667"><p class="ti">모집기간</p></a></div>
+      <ul><li><a class="card" href="?wr_id=1667&amp;cate=7" target="_self"><div class="txtW"><p class="ti">「2026-2학기 SW포인트 장학금 신청」</p><ul><li><p class="ti">모집기간</p></li></ul></div></a></li>
+      <li><a href="?wr_id=1670&amp;page="><div class="txtW"><p class="tag"></p><p class="ti">AI 캠프</p></div></a></li></ul>` },
+    // JSON: 문자열·숫자 id, \u 이스케이프, 빈 제목·id 없는 항목, 엔티티
+    { kind: 'jobBoard', id: 'job/board', body: JSON.stringify({ code: 1, body: { total_count: 4, list: [
+      { id: '5647', board_id: '1000', title: '[홍보] 아카데미 &amp; 모집 ', registered_date: '2026-12-07 10:50:08' },
+      { id: 5646, title: '고정 "공지"\n안내', is_always_on_top: '1', extra: { nested: [1, 2, { a: null }] } },
+      { id: 5645, title: '' },
+      { title: 'id 없음' },
+      { id: ' 5650 ', title: '번호 앞뒤 공백' },
+    ] } }).replace('아카데미', '\\uc544\\uce74\\ub370\\ubbf8') },
+    { kind: 'jobBoard', id: 'job/board', body: '오류' },
+    { kind: 'rss', id: 'him', body: `<rss><channel><item><title><![CDATA[<기획> 학사 개편 &amp; 일정]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=1547</link></item>
+      <item><title>&#128226; 장학 &#x27;안내&#x27;</title><link>https://him.hs.ac.kr/news/articleView.html?idxno=1548</link></item><item><title>번호 없음</title><link>https://him.hs.ac.kr/</link></item></channel></rss>` },
+  ];
+  const tsParse = c => {
+    switch (c.kind) {
+      case 'k2': return hp.parseBoardList(c.body, c.id);
+      case 'hslib': return ss.parseHslibList(c.body, c.id);
+      case 'swNotice': return ss.parseSwNoticeList(c.body, c.id);
+      case 'swProgram': return ss.parseSwProgramList(c.body, c.id);
+      case 'jobBoard': return ss.parseJobBoard(c.body, c.id);
+      case 'rss': return ss.parseRss(c.body, c.id);
+    }
+  };
+  const tsRows = [];
+  cases.forEach((c, i) => {
+    const list = tsParse(c);
+    assert.ok(c.body === '오류' || list.length > 0, `TS 파서가 예시 ${i}(${c.kind})를 읽어야 함`);
+    for (const n of list) tsRows.push(`${i}\t${n.artclNo}\t${n.title}`);
+    // 새 글 판단: 둘째로 큰 번호를 본 것으로 → 가장 큰 번호의 글만 새 글
+    const nums = [...new Set(list.map(n => Number(n.artclNo)))].sort((a, b) => b - a);
+    const lastSeen = nums[1] || 0;
+    for (const n of hp.findNewNotices(list, lastSeen)) tsRows.push(`${i}\tnew>${lastSeen}\t${n.artclNo}`);
+  });
+
+  // 일자리센터 채용: 추천채용과 일반 목록 합치기 (TS는 fetchSource 안에서)
+  const plain = JSON.stringify({ body: { list: [{ id: 1305, title: '인턴십 채용' }, { id: 1301, title: '상시 채용' }] } });
+  const picked = JSON.stringify({ body: { list: [{ id: 1310, title: '<추천채용> 인턴' }, { id: 1305, title: '추천 쪽 제목' }] } });
+  const origPost = HttpClient.post;
+  let tsPostings;
+  try {
+    HttpClient.post = async req => ({ status: 200, data: /isRecommended=1/.test(req.data) ? picked : plain });
+    tsPostings = await ss.fetchSource(sourceById('job/posting'));
+  } finally {
+    HttpClient.post = origPost;
+  }
+  for (const n of tsPostings) tsRows.push(`P\t${n.artclNo}\t${n.title}`);
+
+  let hasJdk = true;
+  try {
+    execFileSync('javac', ['-version'], { stdio: 'ignore' });
+  } catch {
+    hasJdk = false;
+  }
+  if (!hasJdk) {
+    console.log('  (javac 없음: Java/TS 일치 검증 생략)');
+  } else {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'school-xcheck-'));
+    cases.forEach((c, i) => fs.writeFileSync(path.join(tmp, `${i}.${c.kind}.${c.id.replace('/', '~')}.txt`), c.body));
+    fs.writeFileSync(path.join(tmp, 'plain.json'), plain);
+    fs.writeFileSync(path.join(tmp, 'picked.json'), picked);
+    fs.writeFileSync(
+      path.join(tmp, 'Main.java'),
+      `import java.nio.file.*; import java.util.*; import kr.ac.hs.lmsnotifier.SchoolNoticeParser;
+public class Main {
+  static String read(Path p) throws Exception { return new String(Files.readAllBytes(p), "UTF-8"); }
+  public static void main(String[] a) throws Exception {
+    Path dir = Paths.get(a[0]);
+    Path[] files = Files.list(dir).filter(p -> p.toString().endsWith(".txt")).toArray(Path[]::new);
+    Arrays.sort(files, Comparator.comparingInt(p -> Integer.parseInt(p.getFileName().toString().split("\\\\.")[0])));
+    StringBuilder out = new StringBuilder();
+    for (Path p : files) {
+      String[] parts = p.getFileName().toString().split("\\\\.");
+      List<SchoolNoticeParser.Notice> list = SchoolNoticeParser.parse(parts[1], read(p), parts[2].replace('~', '/'));
+      for (SchoolNoticeParser.Notice n : list) out.append(parts[0]).append('\\t').append(n.no).append('\\t').append(n.title).append('\\n');
+      TreeSet<Long> nums = new TreeSet<>(Collections.reverseOrder());
+      for (SchoolNoticeParser.Notice n : list) nums.add(Long.parseLong(n.no.trim()));
+      Iterator<Long> it = nums.iterator(); if (it.hasNext()) it.next();
+      long lastSeen = it.hasNext() ? it.next() : 0;
+      for (SchoolNoticeParser.Notice n : SchoolNoticeParser.findNew(list, lastSeen)) out.append(parts[0]).append("\\tnew>").append(lastSeen).append('\\t').append(n.no).append('\\n');
+    }
+    for (SchoolNoticeParser.Notice n : SchoolNoticeParser.parseJobPostings("job/posting", read(dir.resolve("plain.json")), read(dir.resolve("picked.json"))))
+      out.append("P\\t").append(n.no).append('\\t').append(n.title).append('\\n');
+    System.out.write(out.toString().getBytes("UTF-8")); System.out.flush();
+  }
+}`
+    );
+    const parserSrc = new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/SchoolNoticeParser.java', import.meta.url).pathname;
+    execFileSync('javac', ['-encoding', 'UTF-8', '-d', tmp, parserSrc, path.join(tmp, 'Main.java')]);
+    const javaRows = execFileSync('java', ['-cp', tmp, 'Main', tmp], { encoding: 'utf8' }).split('\n').filter(Boolean);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    assert.deepStrictEqual(javaRows, tsRows, 'Java/TS 학교 새 글 번호·제목·새 글 판단이 같아야 함');
+    console.log(`  ${tsRows.length} rows identical (${cases.length + 1} lists)`);
+  }
+  // 손으로 확인한 값 (두 쪽이 함께 틀리는 것 방지)
+  assert.ok(tsRows.includes('0\t338901\t휴학 신청 📢 \'안내\''), '유니코드 공백·엔티티');
+  assert.ok(tsRows.includes('3\t4976\t2027년 2월 학위논문 제출 안내'), '맨 앞 행, <br>');
+  assert.ok(tsRows.includes('6\t5647\t[홍보] 아카데미 & 모집'), 'JSON \\u 이스케이프');
+  assert.deepStrictEqual(tsRows.filter(r => r.startsWith('P\t')), ['P\t1310\t<추천채용> 인턴', 'P\t1305\t인턴십 채용', 'P\t1301\t상시 채용']);
+  console.log('  -> Test 59 Java/TS school notice parity PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (58/58)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (59/59)');
 console.log('======================================================\n');
 
 

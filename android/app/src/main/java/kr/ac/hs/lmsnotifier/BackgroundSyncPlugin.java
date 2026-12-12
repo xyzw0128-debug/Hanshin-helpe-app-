@@ -214,6 +214,27 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
+     * 학교 새 글 알림을 켠 출처와 앱이 본 글 번호 전달 → SchoolNoticeChecker
+     * sources: [{ id, name, kind, site, bbs, page }], lastSeen: { 출처 id: 가장 큰 글 번호 } (워커 쪽 값과 큰 값을 씀)
+     */
+    @PluginMethod
+    public void setSchoolAlerts(PluginCall call) {
+        JSArray sources = call.getArray("sources");
+        // 글 번호는 JSON에서 Long으로 올 수 있어 JSONObject로 직접 읽음
+        org.json.JSONObject lastSeen = call.getData().optJSONObject("lastSeen");
+        SchoolNoticeChecker.configure(getContext(), sources != null ? sources : new JSONArray(), lastSeen);
+        call.resolve();
+    }
+
+    /** 워커가 본(알린) 출처별 가장 큰 글 번호. 앱은 이 번호 이하의 새 글을 다시 알리지 않음 */
+    @PluginMethod
+    public void getSchoolSeen(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("seen", SchoolNoticeChecker.seenForApp(getContext()));
+        call.resolve(ret);
+    }
+
+    /**
      * 마감 알림 목록 전체 교체 (앱 동기화 결과). 워커는 이 목록을 이어서 고침 → DeadlineReminders
      * items: [{ id, kind: assignment|quiz|lecture, courseNm, title, deadlineStr, deadlineMs }]
      * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각(ms, 위젯의 "확인" 시각), 저장된 목록으로 다시 예약만 하면 생략

@@ -1,4 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
+import type { SchoolSource } from '../data/schoolSources';
 
 export interface BackgroundSyncStatus {
   lastSyncTime: string;
@@ -31,6 +32,8 @@ export interface BackgroundSyncPluginInterface {
   clearDebugLog(): Promise<void>;
   shareText(options: { text: string; title?: string }): Promise<void>;
   setNotificationPrefs(options: { push: boolean; newItems: boolean; newNotices: boolean }): Promise<void>;
+  setSchoolAlerts(options: { sources: NativeSchoolSource[]; lastSeen: Record<string, number> }): Promise<void>;
+  getSchoolSeen(): Promise<{ seen: Record<string, number> }>;
   syncReminders(options: {
     items: ReminderItem[];
     enabled: boolean;
@@ -39,6 +42,16 @@ export interface BackgroundSyncPluginInterface {
     /** 방금 학교 서버에서 받아 온 목록이면 그 시각(ms): 위젯의 "14:30 확인" 표시 */
     checkedAt?: number;
   }): Promise<{ count: number }>;
+}
+
+/** 워커가 받아 볼 학교 새 글 출처 (data/schoolSources.ts SchoolSource 중 워커가 쓰는 칸) */
+export interface NativeSchoolSource {
+  id: string;
+  name: string;
+  kind: string;
+  site?: string;
+  bbs?: string;
+  page?: string;
 }
 
 /** 마감 알림 대상 (네이티브 DeadlineReminders.Item과 같은 모양) */
@@ -115,6 +128,10 @@ const BackgroundSyncPlugin = registerPlugin<BackgroundSyncPluginInterface>('Back
       throw new Error('share not supported on web');
     },
     async setNotificationPrefs() {},
+    async setSchoolAlerts() {},
+    async getSchoolSeen() {
+      return { seen: {} };
+    },
     async syncReminders(options) {
       return { count: options.items.length };
     },
@@ -238,6 +255,33 @@ export async function syncNotificationPrefs(cfg: {
     });
   } catch (e) {
     console.warn('Failed to sync notification prefs', e);
+  }
+}
+
+/**
+ * 학교 새 글 알림을 켠 출처와 앱이 본 글 번호를 워커에 전달 (앱이 꺼져 있을 때 워커가 이어서 확인).
+ * 끈 출처는 워커 기록도 지워진다. lastSeen은 워커 쪽과 큰 값을 쓰므로 낮은 값을 넘겨도 다시 알리지 않음
+ */
+export async function syncSchoolAlerts(sources: SchoolSource[], lastSeen: Record<string, number> | undefined): Promise<void> {
+  const ids = new Set(sources.map(s => s.id));
+  try {
+    await BackgroundSyncPlugin.setSchoolAlerts({
+      sources: sources.map(({ id, name, kind, site, bbs, page }) => ({ id, name, kind, site, bbs, page })),
+      lastSeen: Object.fromEntries(Object.entries(lastSeen || {}).filter(([k, v]) => ids.has(k) && v > 0)),
+    });
+  } catch (e) {
+    console.warn('Failed to sync school alerts', e);
+  }
+}
+
+/** 워커가 이미 본(알린) 출처별 가장 큰 글 번호. 실패하면 빈 값 (앱이 그대로 알림) */
+export async function getBackgroundSchoolSeen(): Promise<Record<string, number>> {
+  try {
+    const res = await BackgroundSyncPlugin.getSchoolSeen();
+    return res?.seen && typeof res.seen === 'object' ? res.seen : {};
+  } catch (e) {
+    console.warn('Failed to get background school seen', e);
+    return {};
   }
 }
 
