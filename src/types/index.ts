@@ -339,6 +339,41 @@ export interface AcademicData {
   recordChanges?: RecordChange[];
   majorRequests?: MajorRequest[];
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
+  classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지
+}
+
+/** 전자출결 한 칸의 출결. 코드표 01: 1출석 2지각 3조퇴 4결석 5휴강 8공결. null = 아직 안 함(앞으로 할 수업) */
+export type ClassAttendStatus = 'attend' | 'late' | 'early' | 'absent' | 'cancel' | 'excused' | 'other';
+
+/** 전자출결 수업 한 번 (주차·차시) */
+export interface ClassAttendanceWeek {
+  week: number;
+  cls: number; // 그 주의 몇 번째 수업
+  date: string; // YYYYMMDD
+  start: string; // HHMM
+  end: string;
+  room: string;
+  status: ClassAttendStatus | null;
+}
+
+/** 전자출결 과목 한 개. 휴대폰·기기·사진 등 응답의 다른 값은 받자마자 버리고 여기 있는 것만 남긴다 */
+export interface ClassAttendance {
+  lectureNo: string;
+  code: string; // 교과목 코드 (LMS course_id 안에 들어 있음: '202620HS00' + 'AS012' + 'A')
+  section: string; // 분반
+  name: string;
+  year: number;
+  term: number;
+  attend: number;
+  late: number;
+  early: number;
+  absent: number;
+  weeks: ClassAttendanceWeek[] | null; // 주차별 조회에 실패하면 null
+}
+
+export interface ClassAttendanceData {
+  fetchedAt: number;
+  courses: ClassAttendance[];
 }
 
 /** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */

@@ -4079,8 +4079,152 @@ console.log('\nTest 60: Online lecture attendance summary...');
   console.log('  -> Test 60 Online lecture attendance PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 61: 전자출결(강의실 출석) — 내 기록만 남기기, 민감값 버리기, 예상과 다른 응답 버리기, 세션 열기 흐름, LMS 과목 연결
+// -------------------------------------------------------------
+console.log('\nTest 61: U-Check class attendance...');
+{
+  const ua = await import('../src/services/ucheckAuth.ts');
+  const us = await import('../src/services/ucheckScraper.ts');
+  const { matchClassAttendance } = await import('../src/utils/classAttendance.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+  const ME = '20990001';
+  const acc = { studentNo: ME, year: 2026, term: 2 };
+  const SECRET = { mobile_phone: '010-0000-0000', mobile_model: 'SM-X', mobile_os: 'android', app_version: '9', mobile_addr: 'aa:bb', photo_url: '/p.jpg', student_nm: '홍길동', user_id: 'u' };
+  const lecRow = (o) => ({ rnum: 1, page_count: 3, lecture_year: 2026, lecture_term: 2, student_no: ME, lecture_no: 15876, curriculum_cd: 'AS012', curdetail_cd: 'A', curriculum_nm: '데이터베이스',
+    attend_cnt: 12, tardiness_cnt: 1, early_leave_cnt: 0, absence_cnt: 2, ...SECRET, ...o });
+
+  // 과목별: 다른 학기·같은 과목 중복은 버리고, 민감값은 결과에 없음
+  const lec = us.parseLectureRows({ data: [lecRow({}), lecRow({ lecture_term: 1, lecture_no: 2 }), lecRow({})] }, acc);
+  assert.strictEqual(lec.length, 1);
+  assert.deepStrictEqual(lec[0], { lectureNo: '15876', code: 'AS012', section: 'A', name: '데이터베이스', year: 2026, term: 2, attend: 12, late: 1, early: 0, absent: 2, weeks: null });
+  assert.ok(!/010-|SM-X|홍길동|p\.jpg|20990001/.test(JSON.stringify(lec)), '휴대폰·기기·사진·이름·학번은 남기지 않음');
+
+  // 예상과 다른 응답은 통째로 버림: 건수가 크거나(쉼표 문자열 포함), 내 학번이 아닌 줄이 있으면
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({ page_count: 999999 })] }, acc), us.UcheckResponseError);
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({ page_count: '999,999' })] }, acc), us.UcheckResponseError);
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({}), lecRow({ student_no: '20990002', lecture_no: 1 })] }, acc), us.UcheckResponseError);
+  assert.throws(() => us.parseWeekRows({ data: Array.from({ length: 301 }, () => ({ student_no: ME, lecture_no: 1 })) }, ME, '1'), us.UcheckResponseError);
+
+  // 주차별: 내 그 과목만, 출결 코드, 휴강 수업, 아직 안 한 수업(null), 주차·차시 순
+  const w = (o) => ({ page_count: 5, student_no: ME, lecture_no: 15876, lecture_week: 1, class_no: 1, lecture_date: '20260907', start_time: '1600', end_time: '1650', room_nm: '18105(강의실)', attend_type: '1', lecture_type: '1', ...SECRET, ...o });
+  const weeks = us.parseWeekRows({ data: [
+    w({ lecture_week: 3, attend_type: null }),
+    w({ lecture_week: 2, class_no: 2, attend_type: '4' }),
+    w({ lecture_week: 2, class_no: 1, attend_type: '2' }),
+    w({ attend_type: '1' }),
+    w({ lecture_week: 4, attend_type: null, lecture_type: '3' }),
+    w({ lecture_week: 5, attend_type: '9' }),
+    w({ lecture_week: 6, attend_type: '0' }),
+    w({ lecture_no: 999, attend_type: '4' }),
+  ] }, ME, '15876');
+  assert.deepStrictEqual(weeks.map(x => `${x.week}-${x.cls}:${x.status}`), ['1-1:attend', '2-1:late', '2-2:absent', '3-1:null', '4-1:cancel', '5-1:other', '6-1:null']);
+  assert.throws(() => us.parseWeekRows({ data: [w({}), w({ student_no: '20990002' })] }, ME, '15876'), us.UcheckResponseError);
+  assert.deepStrictEqual(Object.keys(weeks[0]).sort(), ['cls', 'date', 'end', 'room', 'start', 'status', 'week']);
+
+  // 요청 모양: 주차별은 표 이름을 table에 따로 (사이트 목록 모듈과 같게), 학번·과목 번호가 조건에 들어감
+  const wq = us.weekQuery(ME, '15876');
+  assert.deepStrictEqual(wq.sel.search_conditions, [{ table: 'sac_attend', column: 'lecture_no', keyword: '15876' }, { table: 'sac_attend', column: 'student_no', keyword: ME }]);
+  assert.deepStrictEqual(us.lectureQuery(acc).sel.search_conditions.map(c => `${c.column}=${c.keyword}`), ['lecture_year=2026', 'lecture_term=2', `student_no=${ME}`]);
+
+  // accountInfo·토큰 파싱
+  assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: ` ${ME} `, target_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc);
+  assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: Number(ME), target_yearterm: {}, base_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc, '숫자 학번, 빈 target');
+  assert.strictEqual(ua.parseAccountInfo({ result_code: 'fail', data: null }), null);
+  assert.strictEqual(ua.extractAccessToken('<form><input type="hidden" name="access_token" value="TOK123"/></form>'), 'TOK123');
+  assert.strictEqual(ua.extractAccessToken('<html>login</html>'), '');
+
+  // 세션 열기 흐름: 세션 없음 → checkSession(전자출결 client_id) → checkRefreshToken(토큰) → hsSso.do → GET https 첫 화면 → accountInfo
+  //   (12-12 에뮬레이터: 마지막 첫 화면 GET에서 서버가 로그인을 마무리함. 빼면 session_expired)
+  //   리다이렉트는 따라가지 않음(http로 가므로), 비밀번호 로그인(authoriza.do)은 하지 않음
+  const origGet = HttpClient.get, origPost = HttpClient.post;
+  const calls = [];
+  let opened = false, tokenSent = false, hsSsoDone = false;
+  const accountResp = () => ({ status: 200, headers: {}, url: '', data: opened ? { data: { student_no: ME, target_yearterm: { lecture_year: 2026, lecture_term: 2 } } } : '<html>로그인</html>' });
+  try {
+    HttpClient.get = async (o) => {
+      calls.push(`GET ${o.url.replace(/^https:\/\/[^/]+/, '')}${o.disableRedirects ? ' noredir' : ''}`);
+      if (o.url.includes('checkSession.do')) {
+        assert.strictEqual(o.params.client_id, 'c8c37debce43483088c9dc7524feeaca');
+        assert.strictEqual(o.params.redirect_uri, 'https://ucheck.hs.ac.kr/sso/main/checkRefreshToken.jsp');
+        return { status: 200, headers: {}, url: '', data: '<input type="hidden" name="access_token" value="TOK"/>' };
+      }
+      if (o.url.endsWith('/hsSso.do') && tokenSent) hsSsoDone = true;
+      if (o.url === 'https://ucheck.hs.ac.kr/' && hsSsoDone) opened = true; // 세션은 hsSso.do 뒤 https 첫 화면에서 열림
+      return { status: 302, headers: { Location: 'http://ucheck.hs.ac.kr/' }, url: '', data: '' };
+    };
+    HttpClient.post = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      calls.push(`POST ${path}${o.disableRedirects ? ' noredir' : ''}`);
+      assert.ok(!path.includes('authoriza') && !path.includes('token2'), '비밀번호 로그인 안 함');
+      if (path.includes('checkRefreshToken')) { assert.ok(o.data.includes('access_token=TOK')); tokenSent = true; return { status: 302, headers: {}, url: '', data: '' }; }
+      if (path.includes('accountInfo')) return accountResp();
+      if (path.includes('/lecture/lecture/student/page/select.json')) {
+        assert.ok(JSON.stringify(o.data).includes(ME));
+        return { status: 200, headers: {}, url: '', data: { data: [lecRow({}), lecRow({ lecture_no: 16213, curriculum_cd: 'KY201', curriculum_nm: '채플' })] } };
+      }
+      if (path.includes('/attend/attend/lecture/student/page/select.json')) {
+        const lno = o.data.sel.search_conditions[0].keyword;
+        if (lno === '16213') return { status: 500, headers: {}, url: '', data: 'err' }; // 한 과목 주차별 실패 → 그 과목만 weeks null
+        return { status: 200, headers: {}, url: '', data: { data: [w({}), w({ lecture_week: 2, attend_type: '4' })] } };
+      }
+      throw new Error('unexpected ' + path);
+    };
+    const got = await us.fetchClassAttendance(ME);
+    assert.deepStrictEqual(calls.slice(0, 6), [
+      'POST /common/account/ajax/accountInfo.json noredir',
+      'GET /oauth2/checkSession.do',
+      'POST /sso/main/checkRefreshToken.jsp noredir',
+      'GET /hsSso.do noredir',
+      'GET / noredir',
+      'POST /common/account/ajax/accountInfo.json noredir',
+    ]);
+    assert.strictEqual(got.length, 2);
+    assert.deepStrictEqual(got[0].weeks.map(x => x.status), ['attend', 'absent']);
+    assert.strictEqual(got[1].weeks, null);
+
+    // 열린 세션이 다른 계정이면 쓰지 않고 새로 열려 하며, 새로 연 것도 다르면 실패
+    calls.length = 0;
+    await assert.rejects(() => us.fetchClassAttendance('20990009'), /계정/);
+    assert.ok(calls.includes('GET /oauth2/checkSession.do'), '다른 계정 세션은 재사용하지 않음');
+    await assert.rejects(() => us.fetchClassAttendance(''), /학번/);
+
+    // 주차별 응답이 예상과 다르면 남은 과목 요청을 멈추고 전체 실패
+    calls.length = 0;
+    const postOk = HttpClient.post;
+    let weekCalls = 0;
+    HttpClient.post = async (o) => (o.url.includes('/attend/attend/') ? (weekCalls++, { status: 200, headers: {}, url: '', data: { data: [w({ student_no: '20990002' })] } }) : postOk(o));
+    await assert.rejects(() => us.fetchClassAttendance(ME), us.UcheckResponseError);
+    assert.strictEqual(weekCalls, 1, '두 과목 중 첫 과목에서 멈춤');
+    HttpClient.post = postOk;
+
+    // SSO 세션이 없으면(토큰 없음) 실패 → 호출한 쪽이 이전 값 유지
+    opened = false; tokenSent = false; hsSsoDone = false; calls.length = 0;
+    HttpClient.get = async (o) => ({ status: 200, headers: {}, url: '', data: o.url.includes('checkSession') ? '<html>login</html>' : '' });
+    await assert.rejects(() => us.fetchClassAttendance(ME), /SSO/);
+  } finally {
+    HttpClient.get = origGet;
+    HttpClient.post = origPost;
+  }
+
+  // LMS 과목 연결: 연도·학기 + HS00 + 코드 + 분반, 코드가 안 맞으면 이름이 하나만 같을 때
+  const list = [
+    { lectureNo: '1', code: 'AS012', section: 'A', name: '데이터베이스', year: 2026, term: 2 },
+    { lectureNo: '2', code: 'AS012', section: 'B', name: '데이터베이스', year: 2026, term: 2 },
+    { lectureNo: '3', code: 'KY410', section: 'AE', name: '진로와상담', year: 2026, term: 2 },
+  ];
+  assert.strictEqual(matchClassAttendance({ course_id: '202620HS00AS012B', course_nm: '데이터베이스' }, list).lectureNo, '2');
+  assert.strictEqual(matchClassAttendance({ course_id: '202620HS00KY410AE', course_nm: '진로와 상담' }, list).lectureNo, '3');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '데이터베이스' }, list), undefined, '이름이 둘 이상이면 연결 안 함');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '진로와상담(AE반)' }, list).lectureNo, '3');
+  assert.strictEqual(matchClassAttendance({ course_id: '202510HS00AS012A', course_nm: '?' }, list), undefined, '다른 연도');
+  assert.strictEqual(matchClassAttendance({ course_id: '202610HS00KY410AE', course_nm: '?' }, list), undefined, '같은 연도 다른 학기');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '(특강)' }, [...list, { lectureNo: '9', code: 'Z', section: 'A', name: '(특강)', year: 2026, term: 2 }]), undefined, '이름이 비면 연결 안 함');
+  console.log('  -> Test 61 U-Check class attendance PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (60/60)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (61/61)');
 console.log('======================================================\n');
 
 
