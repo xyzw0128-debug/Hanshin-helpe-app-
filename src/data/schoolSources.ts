@@ -128,3 +128,28 @@ export function deptSourcesFor(...names: Array<string | undefined>): SchoolSourc
     s => s.group === 'dept' && (s.depts || []).some(d => mine.some(m => m.includes(norm(d))))
   );
 }
+
+/** 출처 이름 (모르는 id는 '학교') */
+export const sourceName = (id: string): string => sourceById(id)?.name || '학교';
+
+/**
+ * 받아 오는 출처: 기본 5개 + 학생이 켠 출처. 출처를 켜면 소식 > 학교에 보이고 새 글 알림도 온다 (12-12 A안).
+ * 기본 5개는 항상 받고 알림만 따로 켠다. 목록에 없는 id(지워진 출처)는 버린다.
+ */
+export function followedSources(alerts: string[] | undefined): SchoolSource[] {
+  const on = new Set(alerts || []);
+  return SCHOOL_SOURCES.filter(s => s.base || on.has(s.id));
+}
+
+/**
+ * 학적으로 찾은 학과 게시판 중 아직 켜지 않은 것 (자동 추적). done은 이전에 자동으로 켠 id(config.schoolDeptAuto).
+ * 한 번 자동으로 켠 게시판은 학생이 끄면 다시 켜지 않는다. 학과가 바뀌어 새 게시판이 찾아지면 그것만 켠다.
+ */
+export function deptSourcesToEnable(done: string | undefined, ...names: Array<string | undefined>): { add: string[]; key: string } | null {
+  const found = deptSourcesFor(...names).map(s => s.id);
+  if (found.length === 0) return null;
+  const before = new Set((done || '').split(',').filter(Boolean));
+  const add = found.filter(id => !before.has(id));
+  if (add.length === 0) return null;
+  return { add, key: [...before, ...add].join(',') };
+}

@@ -1,18 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { AppStateData, HomepageNotice, NoticeItem } from '../types';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
 import { useNow } from '../hooks/useNow';
 import type { NewsSub } from '../utils/navHistory';
 import { parseNoticeDate } from '../utils/date';
 import { needsConfirm, noticeReason } from '../utils/noticeReason';
-import { isSchoolRead, schoolKey } from '../utils/schoolRead';
+import { isSchoolRead, schoolDate, schoolKey } from '../utils/schoolRead';
+import { SOURCE_GROUPS, followedSources, sourceById, sourceName as boardName } from '../data/schoolSources';
 import { dayGap } from './TodoAgenda';
 import { mergeSchoolNotices } from './NewsViews';
 import { Toggle } from './Toggle';
 import { Card, EmptyBox, Pill, Section } from './ui';
-
-const boardName = (id: string) => HOMEPAGE_BOARDS.find(b => b.id === id)?.name || '학교';
 
 /** 과목 공지와 학교 공지를 한 줄 모양으로 */
 interface Row {
@@ -58,7 +56,7 @@ export function buildNewsRows(
         key: `school_${schoolKey(n)}`,
         from: `학교 ${boardName(n.boardId)}`,
         title: n.title,
-        ms: parseNoticeDate(n.dateStr),
+        ms: parseNoticeDate(schoolDate(n)),
         read: isSchoolRead(n, state),
         pinned: false,
         reason: null,
@@ -194,6 +192,8 @@ export const NewsInbox: React.FC<{
   onBoardChange: (id: string) => void;
   alertBoards: string[];
   onToggleAlert: (boardId: string, on: boolean) => void;
+  /** 받을 출처 더 고르기 (설정 > 알림) */
+  onMoreSources: () => void;
   onOpenNotice: (n: NoticeItem) => void;
   onOpenSchool: (n: HomepageNotice) => void;
   onConfirm: (n: NoticeItem) => void;
@@ -224,6 +224,7 @@ export const NewsInbox: React.FC<{
   if (sub === 'school' && board !== 'all') {
     const rows = all.filter(r => r.school?.boardId === board);
     const on = alertBoards.includes(board);
+    const base = !!sourceById(board)?.base;
     return (
       <div className="space-y-3">
         <button onClick={() => props.onBoardChange('all')} className="-ml-2 min-h-12 pr-3 flex items-center gap-1 text-title-m text-on-surface">
@@ -234,7 +235,9 @@ export const NewsInbox: React.FC<{
           <div className="px-4 py-3 flex items-center gap-3">
             <div className="flex-1 min-w-0">
               <div className="text-body-l font-semibold text-on-surface">새 글 알림</div>
-              <div className="text-body-s text-on-surface-muted break-keep">앱을 열어 새로고침할 때 확인해요</div>
+              <div className="text-body-s text-on-surface-muted break-keep">
+                {base ? '앱을 열어 새로고침할 때 확인해요' : '앱을 열어 새로고침할 때 확인해요. 끄면 소식에서도 빠져요'}
+              </div>
             </div>
             <Toggle label="새 글 알림" checked={on} onChange={v => props.onToggleAlert(board, v)} />
           </div>
@@ -304,20 +307,31 @@ export const NewsInbox: React.FC<{
           모두 읽음
         </button>
       )}
+      {sub === 'school' &&
+        // 받고 있는 출처를 묶음별로 (기본 5개 + 켠 출처). 더 고르기는 설정 > 알림
+        SOURCE_GROUPS.map(g => {
+          const list = followedSources(alertBoards).filter(s => s.group === g.id);
+          if (list.length === 0) return null;
+          return (
+            <Section key={g.id} title={g.id === 'school' ? '게시판별로 보기' : g.name}>
+              <Card>
+                {list.map(b => (
+                  <button key={b.id} onClick={() => props.onBoardChange(b.id)} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
+                    <span className="flex-1">
+                      <span className="block text-body-l font-semibold text-on-surface">{b.name}</span>
+                      <span className="block text-body-s text-on-surface-muted">새 글 알림 {alertBoards.includes(b.id) ? '켜짐' : '꺼짐'}</span>
+                    </span>
+                    <ChevronRight className="w-[18px] h-[18px] text-on-surface-muted" />
+                  </button>
+                ))}
+              </Card>
+            </Section>
+          );
+        })}
       {sub === 'school' && (
-        <Section title="게시판별로 보기">
-          <Card>
-            {HOMEPAGE_BOARDS.map(b => (
-              <button key={b.id} onClick={() => props.onBoardChange(b.id)} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
-                <span className="flex-1">
-                  <span className="block text-body-l font-semibold text-on-surface">{b.name}</span>
-                  <span className="block text-body-s text-on-surface-muted">새 글 알림 {alertBoards.includes(b.id) ? '켜짐' : '꺼짐'}</span>
-                </span>
-                <ChevronRight className="w-[18px] h-[18px] text-on-surface-muted" />
-              </button>
-            ))}
-          </Card>
-        </Section>
+        <button onClick={props.onMoreSources} className="w-full min-h-12 text-body-m font-semibold text-primary">
+          학과·생활관·도서관 게시판 더 고르기
+        </button>
       )}
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, ExternalLink, Search, X } from 'lucide-react';
 import { AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice } from '../types';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { sourceName as boardName } from '../data/schoolSources';
 import { stripLectureProgress } from '../services/lmsScraper';
 import { matchesQuery } from './LmsView';
 import { mergeSchoolNotices } from './NewsViews';
@@ -34,7 +34,6 @@ export const SearchOverlay: React.FC<{
 
   const groups = useMemo(() => {
     if (!q) return [];
-    const boardName = (id: string) => HOMEPAGE_BOARDS.find(b => b.id === id)?.name || '학교';
     const LIMIT = 20;
     return [
       {
@@ -65,7 +64,7 @@ export const SearchOverlay: React.FC<{
           .slice(0, LIMIT + 1)
           .map(n => ({
             key: `${n.boardId}_${n.artclNo}`,
-            sub: `${boardName(n.boardId)} · ${n.dateStr}`,
+            sub: [boardName(n.boardId), n.dateStr || n.seenDate].filter(Boolean).join(' · '),
             title: n.title,
             external: true,
             onClick: () => onOpenSchoolNotice(n),

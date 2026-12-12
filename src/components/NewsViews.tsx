@@ -1,6 +1,8 @@
 import React from 'react';
 import { HomepageData, HomepageNotice } from '../types';
-import { HOMEPAGE_BOARDS, noticeViewUrl } from '../services/homepageScraper';
+import { noticeViewUrl } from '../services/homepageScraper';
+import { SCHOOL_SOURCES, sourceById } from '../data/schoolSources';
+import { schoolDate } from '../utils/schoolRead';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { useNow } from '../hooks/useNow';
 import { Sheet } from './ui';
@@ -11,16 +13,19 @@ import { Sheet } from './ui';
 export function mergeSchoolNotices(homepage: HomepageData | undefined, boardId: string | 'all'): HomepageNotice[] {
   const seen = new Set<string>();
   const all: HomepageNotice[] = [];
-  for (const b of HOMEPAGE_BOARDS) {
-    if (boardId !== 'all' && b.id !== boardId) continue;
-    for (const n of homepage?.notices?.[b.id] || []) {
+  // 받아 둔 출처 모두 (출처 목록 순서, 목록에 없어진 출처는 뒤에)
+  const order = new Map(SCHOOL_SOURCES.map((s, i) => [s.id, i]));
+  const ids = Object.keys(homepage?.notices || {}).sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+  for (const id of ids) {
+    if (boardId !== 'all' && id !== boardId) continue;
+    for (const n of homepage?.notices?.[id] || []) {
       const key = `${n.boardId}_${n.artclNo}`;
       if (seen.has(key)) continue;
       seen.add(key);
       all.push(n);
     }
   }
-  const date = (n: HomepageNotice) => (n.dateStr || '').replace(/\D/g, '');
+  const date = (n: HomepageNotice) => schoolDate(n).replace(/\D/g, '');
   return all.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : date(b).localeCompare(date(a))));
 }
 
@@ -97,12 +102,14 @@ const ymd = (iso: string): [number, number, number] => {
 /** 학교 공지를 누르면: 바로 웹으로 나가지 않고 먼저 물어봄 */
 export const SchoolNoticeSheet: React.FC<{ notice: HomepageNotice | null; onClose: () => void }> = ({ notice, onClose }) => {
   if (!notice) return null;
-  const board = HOMEPAGE_BOARDS.find(b => b.id === notice.boardId)?.name;
+  const src = sourceById(notice.boardId);
+  const board = src?.name;
+  const where = !src || src.kind === 'k2' ? '학교 홈페이지' : `${src.name} 사이트`;
   return (
     <Sheet title="학교 공지" onClose={onClose}>
       <p className="text-[18px] leading-[25px] font-bold text-on-surface break-keep">{notice.title}</p>
-      <p className="mt-1 text-body-m text-on-surface-muted">{[board && `${board} 게시판`, notice.author, notice.dateStr].filter(Boolean).join(', ')}</p>
-      <p className="mt-4 mb-3 text-body-m text-on-surface-muted break-keep">본문은 학교 홈페이지에 있어요. 웹으로 이동할까요?</p>
+      <p className="mt-1 text-body-m text-on-surface-muted">{[board && `${board} 게시판`, notice.author, schoolDate(notice)].filter(Boolean).join(', ')}</p>
+      <p className="mt-4 mb-3 text-body-m text-on-surface-muted break-keep">본문은 {where}에 있어요. 웹으로 이동할까요?</p>
       <div className="flex gap-2">
         <button
           onClick={() => {

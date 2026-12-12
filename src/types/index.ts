@@ -106,7 +106,8 @@ export interface UserConfig {
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   setupDone?: boolean; // 로그인 뒤 처음 설정(알림·절전·시간표)을 마침 (components/SetupView.tsx)
   subjectTheme?: 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 색 (utils/subjectTheme.ts, 기본 clear)
-  schoolBoardAlerts?: string[]; // 새 글 알림을 켠 홈페이지 게시판 id (기본 없음 = 모두 꺼짐)
+  schoolBoardAlerts?: string[]; // 켠 학교 새 글 출처 id (data/schoolSources.ts). 기본 5개 밖의 출처는 켜야 받아 옴. 기본 없음 = 모두 꺼짐
+  schoolDeptAuto?: string; // 학적으로 찾아 자동으로 켠 학과 게시판 id (쉼표로). 학생이 끈 뒤 다시 켜지 않게 (deptSourcesToEnable)
   scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
   scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
 }
@@ -355,7 +356,8 @@ export interface HomepageNotice {
   artclNo: string; // 출처 안에서 새 글일수록 커지는 번호
   title: string;
   author: string;
-  dateStr: string; // "2026.11.17"
+  dateStr: string; // "2026.11.17" (카드형 게시판은 목록에 날짜가 없어 빈 값)
+  seenDate?: string; // 날짜가 없는 글을 앱이 처음 본 날 "2026.12.12" (처음 받을 때 있던 글은 없음). 정렬·표시용
   pinned: boolean; // 목록 맨 위 고정 공지 (매 쪽 반복)
   url: string;
   extUrl?: string; // 언론 보도처럼 글이 바깥 기사일 때 그 주소
@@ -371,6 +373,8 @@ export interface HomepageData {
   noticesFetchedAt?: number;
   /** 게시판별로 이미 본 가장 큰 글 번호 (고정 공지 제외). 새 글 알림 판단용 */
   lastSeenArtclNo: Record<string, number>;
+  /** 기본 5개 밖 출처를 처음 받았을 때의 가장 큰 글 번호. 이 번호까지는 읽은 것으로 봄 (날짜 없는 카드형 글, 켜자마자 안 읽음이 쌓이지 않게) */
+  readBaseline?: Record<string, number>;
 }
 
 export interface AppStateData {

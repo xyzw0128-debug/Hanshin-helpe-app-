@@ -11,7 +11,12 @@ import { LmsScraperService } from './services/lmsScraper';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
 import { useLmsSync, syncDeadlineReminders } from './hooks/useLmsSync';
-import { HOMEPAGE_BOARDS, syncHomepage } from './services/homepageScraper';
+import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
+import { deptSourcesToEnable, followedSources } from './data/schoolSources';
+
+/** 기록에서 고른 출처 id만 */
+const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
+  Object.fromEntries(Object.entries(r || {}).filter(([k]) => ids.has(k)));
 import {
   configureBackgroundSync,
   restoreLmsSession,
@@ -581,7 +586,7 @@ export const App: React.FC = () => {
     setGuestNews(true);
     setGuestLoading(true);
     try {
-      const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force);
+      const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force, followedSources(config?.schoolBoardAlerts));
       if (changed) {
         const next = { ...stateRef.current, homepage: data };
         stateRef.current = next;
@@ -815,6 +820,57 @@ export const App: React.FC = () => {
     [config]
   );
 
+  // ---------- 학교 새 글 출처 ----------
+  // 학적(종합정보)·LMS 학과 이름으로 내 학과 게시판을 찾아 켬 (자동 추적). 학생이 끈 게시판은 다시 켜지 않음
+  const studentRecord = state.academicData?.studentRecord;
+  useEffect(() => {
+    if (!config) return;
+    const r = deptSourcesToEnable(config.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept);
+    if (!r) return;
+    const cur = config.schoolBoardAlerts || [];
+    updateConfig({ schoolBoardAlerts: [...cur, ...r.add.filter(id => !cur.includes(id))], schoolDeptAuto: r.key });
+  }, [config?.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept, updateConfig]);
+
+  // 출처를 켜거나 끄면: 새로 켠 출처만 바로 받고, 끈 출처의 글은 지움 (다른 출처는 받는 간격 그대로).
+  // 공지 동기화가 끝날 때(noticesFetchedAt)도 다시 봄: 동기화가 이전 설정으로 돌아 켠 출처가 빠졌거나 끈 출처가 남았을 수 있음
+  const followKey = (config?.schoolBoardAlerts || []).join(',');
+  const hasConfig = !!config;
+  const noticesFetchedAt = state.homepage?.noticesFetchedAt;
+  useEffect(() => {
+    const hp = stateRef.current.homepage;
+    const cfg = configRef.current;
+    if (!cfg || !hp?.noticesFetchedAt) return; // 아직 한 번도 안 받았으면 동기화 때 한꺼번에
+    const sources = followedSources(cfg.schoolBoardAlerts);
+    const ids = new Set(sources.map(s => s.id));
+    const stored = Object.keys(hp.notices || {});
+    if (sources.every(s => stored.includes(s.id)) && stored.every(id => ids.has(id))) return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), false, sources, true);
+        if (!changed || cancelled) return; // 받는 사이 설정이 또 바뀌면 버리고 다음 실행에 맡김
+        // 받는 사이 다른 동기화가 저장했을 수 있어 지금 상태에 받은 출처만 얹음
+        const cur = stateRef.current.homepage || data;
+        const merged = {
+          ...cur,
+          notices: { ...cur.notices, ...pickIds(data.notices, ids) },
+          lastSeenArtclNo: { ...cur.lastSeenArtclNo, ...pickIds(data.lastSeenArtclNo, ids) },
+          readBaseline: { ...(cur.readBaseline || {}), ...pickIds(data.readBaseline, ids) },
+        };
+        const next = { ...stateRef.current, homepage: dropUnfollowed(merged, sources) };
+        stateRef.current = next;
+        setState(next);
+        saveAppState(next);
+      } catch (e) {
+        console.warn('School source sync failed', e);
+      }
+    }, 1500); // 토글을 연달아 누를 때 한 번만
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [followKey, hasConfig, noticesFetchedAt]);
+
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
     if (!config) return false;
     try {
@@ -1015,13 +1071,15 @@ export const App: React.FC = () => {
         setSelectedAssignment(a);
       }
     } else if (pending.kind === 'school') {
-      // hp_<게시판>_<글번호>: 그 게시판 칩을 고르고, 목록에 있으면 원문을 연다
-      const m = /^hp_(\d+)_(\d+)$/.exec(pending.itemId);
+      // hp_<출처 id>_<글번호>: 그 게시판을 고르고, 목록에 있으면 원문을 연다 (출처 id에 '/'가 있을 수 있음: 'domitory/1371')
+      const m = /^hp_(.+)_(\d+)$/.exec(pending.itemId);
       if (!m) {
         pendingOpenItemRef.current = null;
       } else {
-        // 모르는 게시판 번호면 전체로 (없는 칩이 골라져 빈 목록이 되지 않게)
-        setSchoolBoard(HOMEPAGE_BOARDS.some(b => b.id === m[1]) ? m[1] : 'all');
+        // 모르거나 끈 출처면 전체로 (빈 게시판이 열리지 않게). 끈 출처의 글은 다시 받지 않으므로 기다리지 않음
+        const followed = followedSources(configRef.current?.schoolBoardAlerts).some(s => s.id === m[1]);
+        setSchoolBoard(followed ? m[1] : 'all');
+        if (!followed) pendingOpenItemRef.current = null;
         const n = (st.homepage?.notices?.[m[1]] || []).find(x => x.artclNo === m[2]);
         // 아직 받지 않은 새 글이면 홈페이지 갱신 뒤 다시 찾음 (아래 state.homepage 효과)
         if (n) {
@@ -1514,6 +1572,7 @@ export const App: React.FC = () => {
               updateConfig({ schoolBoardAlerts: on ? [...cur.filter(x => x !== id), id] : cur.filter(x => x !== id) });
               if (on && config.pushNotificationsEnabled === false) showToast('푸시 알림이 꺼져 있어 알림이 오지 않아요. 설정에서 켜 주세요.');
             }}
+            onMoreSources={() => openSubpage('notifications')}
             onOpenNotice={openNotice}
             onOpenSchool={openSchoolNotice}
             onConfirm={confirmNotice}
@@ -1621,7 +1680,13 @@ export const App: React.FC = () => {
               }}
             />
           )}
-          {topSubpage === 'notifications' && <NotificationSettingsView config={config} onUpdate={updateConfig} />}
+          {topSubpage === 'notifications' && (
+            <NotificationSettingsView
+              config={config}
+              onUpdate={updateConfig}
+              deptNames={[state.academicData?.studentRecord?.dept, state.academicData?.studentRecord?.major, state.profile?.dept]}
+            />
+          )}
           {topSubpage === 'widget' && <WidgetView state={state} colors={colors} />}
           {topSubpage === 'appInfo' && <AppInfoView onOpenLicenses={() => openSubpage('licenses')} />}
           {topSubpage === 'licenses' && <LicensesView />}

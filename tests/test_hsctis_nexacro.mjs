@@ -3792,8 +3792,106 @@ console.log('\nTest 57: School sources...');
   console.log('  -> Test 57 School sources PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 58: 켠 출처 받기 — 기본 5개 + 켠 출처, 새로 켠 출처는 바로, 끈 출처 지우기,
+// 날짜 없는 카드형 글의 읽음 기준·처음 본 날, 학과 자동 켜기
+// -------------------------------------------------------------
+console.log('\nTest 58: Followed school sources...');
+{
+  const hp = await import('../src/services/homepageScraper.ts');
+  const sr = await import('../src/utils/schoolRead.ts');
+  const { followedSources, deptSourcesToEnable, sourceName } = await import('../src/data/schoolSources.ts');
+  const { HttpClient } = await import('../src/services/httpClient.js');
+
+  assert.deepStrictEqual(followedSources(undefined).map(s => s.id), ['24', '273', '274', '275', '276']);
+  assert.deepStrictEqual(followedSources(['274', 'aisw/3140', 'gone/1']).map(s => s.id), ['24', '273', '274', '275', '276', 'aisw/3140'], '모르는 id는 버림');
+  assert.strictEqual(sourceName('domitory/1371'), '생활관');
+  assert.strictEqual(sourceName('gone/1'), '학교');
+
+  // 학과 자동 켜기: 찾은 게시판만, 한 번 켠 것은 다시 켜지 않음, 전공이 늘면 그것만
+  assert.strictEqual(deptSourcesToEnable(undefined, '국제관계학'), null);
+  assert.deepStrictEqual(deptSourcesToEnable(undefined, 'AI·SW학'), { add: ['aisw/3140'], key: 'aisw/3140' });
+  assert.strictEqual(deptSourcesToEnable('aisw/3140', 'AI·SW학'), null, '학생이 끈 뒤에도 다시 켜지 않음');
+  assert.deepStrictEqual(deptSourcesToEnable('aisw/3140', 'AI·SW계열', '인공지능'), { add: ['aisw/3151'], key: 'aisw/3140,aisw/3151' });
+
+  const card = (nos) => `<ul class="_wizOdr artclList">${nos.map(no => `<li> <a href="/bbs/aisw/3140/${no}/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '${no}')" class="artclLinkView">
+    <div class="artclInfo"> <div class="artclTitle"> <strong>글 ${no}</strong> </div> </div> </a> </li>`).join('')}</ul>`;
+  const table = (no) => `<table><tbody><tr> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="/bbs/kor/274/${no}/artclView.do" onclick="jf_viewArtcl('kor', '274', '${no}')"><strong>학사 ${no}</strong></a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.10</td> </tr></tbody></table>`;
+  let aiswNos = ['500', '400'];
+  const calls = [];
+  const origGet = HttpClient.get;
+  HttpClient.get = async (opts) => {
+    const m = opts.url.match(/bbs\/(\w+)\/(\d+)\/artclList/);
+    if (!m) return { status: 200, data: '', headers: {}, url: opts.url }; // 학사일정
+    calls.push(`${m[1]}/${m[2]}`);
+    return { status: 200, data: m[1] === 'aisw' ? card(aiswNos) : table('100'), headers: {}, url: opts.url };
+  };
+  try {
+    const t0 = new Date(2026, 11, 12, 10, 0);
+    const base = (await hp.syncHomepage(undefined, t0)).data;
+    assert.strictEqual(calls.length, 5, '기본은 5개만');
+
+    // 1시간 뒤 학과 게시판을 켬: 기한 전이어도 그 출처만 받고, 공지 받은 시각은 그대로
+    calls.length = 0;
+    const src = followedSources(['aisw/3140']);
+    const r1 = await hp.syncHomepage(base, new Date(t0.getTime() + 3600_000), false, src);
+    assert.deepStrictEqual(calls, ['aisw/3140']);
+    assert.ok(r1.changed);
+    assert.strictEqual(r1.data.noticesFetchedAt, base.noticesFetchedAt);
+    assert.deepStrictEqual(r1.newNotices, [], '처음 받는 출처는 알리지 않음');
+    assert.strictEqual(r1.data.readBaseline['aisw/3140'], 500);
+    assert.strictEqual(r1.data.readBaseline['274'], undefined, '기본 5개는 예전처럼 날짜 기준');
+    assert.ok(r1.data.notices['aisw/3140'].every(n => !n.seenDate), '처음 받을 때 있던 글은 처음 본 날이 없음');
+
+    // 3시간 뒤: 새 카드형 글은 알리고 처음 본 날을 남김, 이전 글은 그대로
+    aiswNos = ['510', '500', '400'];
+    calls.length = 0;
+    const r2 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 3 * 3600_000), false, src);
+    assert.strictEqual(calls.length, 6);
+    assert.deepStrictEqual(r2.newNotices.map(n => n.artclNo), ['510']);
+    const [n510, n500] = r2.data.notices['aisw/3140'];
+    assert.deepStrictEqual([n510.seenDate, n500.seenDate], ['2026.12.12', undefined]);
+
+    // 읽음: 날짜 없는 글은 처음 받을 때의 번호까지 읽음, 그 뒤 글은 안 읽음
+    const st = { schoolReadFrom: '20261101', schoolReads: {}, homepage: r2.data };
+    assert.strictEqual(sr.isSchoolRead(n500, st), true);
+    assert.strictEqual(sr.isSchoolRead(n510, st), false);
+    assert.strictEqual(sr.isSchoolRead({ ...n510, boardId: 'x/1' }, st), true, '기준이 없는 날짜 없는 글은 읽음');
+    assert.strictEqual(sr.schoolDate(n510), '2026.12.12');
+
+    // 끄면 그 출처의 글·기준을 지움 (기본 5개는 남김), 요청은 기한 전이라 없음
+    calls.length = 0;
+    const r3 = await hp.syncHomepage(r2.data, new Date(t0.getTime() + 3.5 * 3600_000), false, followedSources([]));
+    assert.deepStrictEqual(calls, []);
+    assert.ok(r3.changed);
+    assert.ok(!('aisw/3140' in r3.data.notices) && !('aisw/3140' in r3.data.lastSeenArtclNo) && !('aisw/3140' in r3.data.readBaseline));
+    assert.ok('274' in r3.data.notices);
+
+    // 출처를 켤 때(onlyMissing): 기한이 지났어도 새로 켠 출처만 받음 (다른 출처의 새 글 기준을 올리지 않게)
+    calls.length = 0;
+    const r4 = await hp.syncHomepage(r3.data, new Date(t0.getTime() + 30 * 3600_000), false, src, true);
+    assert.deepStrictEqual(calls, ['aisw/3140']);
+    assert.strictEqual(r4.data.noticesFetchedAt, r3.data.noticesFetchedAt);
+    assert.strictEqual(r4.data.scheduleFetchedAt, r3.data.scheduleFetchedAt);
+
+    // 글이 지워져 2쪽의 옛 글이 올라와도 오늘 날짜를 붙이지 않음 (새 글만)
+    aiswNos = ['510', '390'];
+    const r5 = await hp.syncHomepage(r4.data, new Date(t0.getTime() + 40 * 3600_000), false, src);
+    assert.strictEqual(r5.data.notices['aisw/3140'].find(n => n.artclNo === '390').seenDate, undefined);
+    assert.deepStrictEqual(r5.newNotices, []);
+
+    // 끈 출처가 읽음 기준에만 남아 있어도 지움
+    const left = hp.dropUnfollowed({ ...r3.data, readBaseline: { 'aisw/3140': 1 } }, followedSources([]));
+    assert.deepStrictEqual(left.readBaseline, {});
+  } finally {
+    HttpClient.get = origGet;
+  }
+  console.log('  -> Test 58 Followed school sources PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (57/57)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (58/58)');
 console.log('======================================================\n');
 
 

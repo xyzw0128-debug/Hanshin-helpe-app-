@@ -15,7 +15,8 @@ import {
 import { buildReminderItems } from '../utils/lmsItems';
 import { buildScheduleAlertReminders } from '../utils/schedule';
 import { noticeReason } from '../utils/noticeReason';
-import { syncHomepage, HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { syncHomepage } from '../services/homepageScraper';
+import { followedSources, sourceName } from '../data/schoolSources';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { debugLog } from '../services/debugLog';
@@ -103,7 +104,7 @@ export function useLmsSync(
   const refreshHomepage = useCallback(
     async (cfg: UserConfig, assignments: AssignmentItem[], lectures: LectureItem[]) => {
       const prevHp = stateRef.current.homepage;
-      const { data, newNotices, changed } = await syncHomepage(prevHp);
+      const { data, newNotices, changed } = await syncHomepage(prevHp, new Date(), false, followedSources(cfg.schoolBoardAlerts));
       if (!changed) return;
       const next: AppStateData = { ...stateRef.current, homepage: data };
       stateRef.current = next;
@@ -123,9 +124,9 @@ export function useLmsSync(
         );
       } else if (cfg.pushNotificationsEnabled !== false) {
         for (const n of toAlert) {
-          const board = HOMEPAGE_BOARDS.find(b => b.id === n.boardId)?.name || '학교';
+          const board = sourceName(n.boardId);
           NotificationService.sendLocalNotification(
-            `🏫 [${board} 공지] 새 글`,
+            `🏫 [${board}] 새 글`,
             n.title,
             `hp_${n.boardId}_${n.artclNo}`,
             { open: 'news:school', itemId: `hp_${n.boardId}_${n.artclNo}` }

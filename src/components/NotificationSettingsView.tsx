@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { UserConfig } from '../types';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { SCHOOL_SOURCES, SOURCE_GROUPS, deptSourcesFor } from '../data/schoolSources';
 import { SCHEDULE_CATEGORIES } from '../utils/schedule';
 import { getBackgroundSyncStatus, BackgroundSyncStatus } from '../services/backgroundSync';
 import { isDebugBuild } from '../services/debugLog';
@@ -19,6 +19,8 @@ interface NotificationSettingsViewProps {
   config: UserConfig;
   /** 바뀌는 즉시 저장 */
   onUpdate: (patch: Partial<UserConfig>) => Promise<void>;
+  /** 학적·LMS의 학과·전공 이름 (학과 게시판 자동 추적) */
+  deptNames?: Array<string | undefined>;
 }
 
 /** 목록 설정(config의 id 배열)에 하나를 넣거나 빼기 */
@@ -29,8 +31,12 @@ const toggleId = (list: string[] | undefined, id: string, on: boolean) =>
  * 설정 > 알림. 알림 항목이 많아 설정 첫 화면에서 분리하고 종류별로 나눔:
  * 전체 → LMS → 마감 → 학교 일정 → 학교 게시판 → 백그라운드 확인 → 알림이 안 올 때
  */
-export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> = ({ config, onUpdate }) => {
+export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> = ({ config, onUpdate, deptNames = [] }) => {
   const release = isReleaseBuild();
+  const on = new Set(config.schoolBoardAlerts || []);
+  const myDepts = deptSourcesFor(...deptNames);
+  const myDeptIds = new Set(myDepts.map(s => s.id));
+  const [showAllDepts, setShowAllDepts] = useState(myDepts.length === 0);
   const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const refreshBgStatus = () => getBackgroundSyncStatus().then(setBgStatus);
   useEffect(() => {
@@ -126,20 +132,46 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
         ))}
       </div>
 
-      {/* 학교 게시판 새 글: 게시판별, 기본 모두 꺼짐 (소식 > 학교 공지의 종과 같은 설정). 앱이 열려 동기화할 때 확인 */}
+      {/* 학교 새 글 출처: 묶음별. 기본 5개는 늘 받고 알림만 켬, 나머지는 켜면 받아서 소식 > 학교에 보이고 알림도 옴 (기본 모두 꺼짐, 내 학과만 자동으로 켬) */}
       <SectionTitle>학교 게시판 새 글</SectionTitle>
-      <p className="px-1 text-body-m text-on-surface-muted break-keep">앱을 열어 새로고침할 때 확인해요.</p>
-      <div className={sectionClass}>
-        {HOMEPAGE_BOARDS.map(b => (
-          <ToggleRow
-            key={b.id}
-            title={b.name}
-            checked={(config.schoolBoardAlerts || []).includes(b.id)}
-            onChange={v => onUpdate({ schoolBoardAlerts: toggleId(config.schoolBoardAlerts, b.id, v) })}
-            disabled={!pushOn}
-          />
-        ))}
-              </div>
+      <p className="px-1 text-body-m text-on-surface-muted break-keep">
+        켠 게시판은 소식 &gt; 학교에 보이고 새 글이 오면 알려 드려요. 앱을 열어 새로고침할 때 확인해요.
+      </p>
+      {SOURCE_GROUPS.map(g => {
+        const all = SCHOOL_SOURCES.filter(s => s.group === g.id);
+        const shown = g.id === 'dept' && !showAllDepts ? all.filter(s => myDeptIds.has(s.id) || on.has(s.id)) : all;
+        return (
+          <React.Fragment key={g.id}>
+            <h3 className="px-1 pt-1 text-body-m font-semibold text-on-surface-muted">{g.name}</h3>
+            {g.id === 'dept' && (
+              <p className="px-1 text-body-s text-on-surface-muted break-keep">
+                {myDepts.length > 0
+                  ? `학적에서 찾은 내 학과: ${myDepts.map(s => s.name).join(', ')}`
+                  : '학적에서 학과 게시판을 찾지 못했어요. 아래에서 직접 골라 주세요.'}
+              </p>
+            )}
+            <div className={sectionClass}>
+              {shown.map(s => (
+                <ToggleRow
+                  key={s.id}
+                  title={s.name}
+                  description={s.base ? undefined : myDeptIds.has(s.id) ? '내 학과' : undefined}
+                  checked={on.has(s.id)}
+                  onChange={v => onUpdate({ schoolBoardAlerts: toggleId(config.schoolBoardAlerts, s.id, v) })}
+                  // 기본 5개는 알림만이라 푸시가 꺼지면 의미가 없음. 나머지는 받기도 겸해서 늘 고를 수 있음
+                  disabled={s.base && !pushOn}
+                />
+              ))}
+              {/* 내 학과도 켠 학과도 없으면 접을 것이 없음 (접으면 목록이 비어 버림) */}
+              {g.id === 'dept' && (myDepts.length > 0 || all.some(s => on.has(s.id))) && (
+                <button onClick={() => setShowAllDepts(v => !v)} className="w-full min-h-12 text-body-m font-semibold text-primary">
+                  {showAllDepts ? (myDepts.length > 0 ? '내 학과만 보기' : '켠 학과만 보기') : `다른 학과 게시판 보기 (${all.length}개)`}
+                </button>
+              )}
+            </div>
+          </React.Fragment>
+        );
+      })}
 
       <SectionTitle>앱이 꺼져 있을 때</SectionTitle>
       <div className={sectionClass}>
