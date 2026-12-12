@@ -351,13 +351,15 @@ export interface AcademicEvent {
 
 /** 홈페이지 게시판 공지 한 건 (artclList) */
 export interface HomepageNotice {
-  boardId: string; // 24 일반, 273 행사, 274 학사, 275 장학, 276 취업
-  artclNo: string;
+  boardId: string; // 출처 id (data/schoolSources.ts): '24' 일반 … 'domitory/1371' 생활관, 'lib/notice' 도서관
+  artclNo: string; // 출처 안에서 새 글일수록 커지는 번호
   title: string;
   author: string;
   dateStr: string; // "2026.11.17"
   pinned: boolean; // 목록 맨 위 고정 공지 (매 쪽 반복)
   url: string;
+  extUrl?: string; // 언론 보도처럼 글이 바깥 기사일 때 그 주소
+  period?: string; // 모집·신청 기간이 있는 글 (SW사업단 프로그램, 채용 공고) 원문
 }
 
 export interface HomepageData {

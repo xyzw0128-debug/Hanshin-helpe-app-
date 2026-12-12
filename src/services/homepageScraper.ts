@@ -2,6 +2,7 @@ import { HttpClient } from './httpClient';
 import { USER_AGENT } from './lmsAuth';
 import { debugLog } from './debugLog';
 import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
+import { BASE_SOURCES, sourceById } from '../data/schoolSources';
 
 /**
  * 학교 홈페이지(www.hs.ac.kr) 학사일정·게시판 공지. 로그인이 필요 없고 SSO 세션과 무관하다.
@@ -11,31 +12,32 @@ import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
 export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
 
 /**
- * 받아 오는 게시판 (소식 > 학교 공지 칩 순서): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
- * 새 글 알림은 학생이 게시판별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐 — docs/ia-redesign.md 결정 5)
- * menuId: 홈페이지에서 그 게시판이 들어 있는 화면(/kor/{menuId}/subview.do). 2026-11 `artclList.do?layout=unknown`의 302로 확인
+ * 처음부터 받아 오던 게시판 (소식 > 학교 공지 기본 칩): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
+ * 출처 전체 목록은 data/schoolSources.ts. 새 글 알림은 학생이 출처별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐)
  */
-export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = [
-  { id: '24', name: '일반', menuId: '4953' },
-  { id: '273', name: '행사', menuId: '4955' },
-  { id: '274', name: '학사', menuId: '4956' },
-  { id: '275', name: '장학', menuId: '4957' },
-  { id: '276', name: '취업', menuId: '4958' },
-];
+export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = BASE_SOURCES.map(s => ({
+  id: s.id,
+  name: s.name,
+  menuId: s.menuId!,
+}));
 
 /**
- * 공지 글을 브라우저로 열 주소. `/bbs/kor/{id}/{no}/artclView.do`는 본문 조각(모바일 viewport 없음)이라
+ * 공지 글을 브라우저로 열 주소. `/bbs/{site}/{id}/{no}/artclView.do`는 본문 조각이라
  * 휴대폰에서 PC 화면처럼 보이고 긴 줄이 잘림 → 홈페이지 목록에서 누를 때와 같은 반응형 화면
- * `/kor/{menuId}/subview.do?enc=base64("fnct1|@@|" + 인코딩한 글 주소 + "|@@|")`로 연다.
- * 저장된 공지의 url은 예전 주소일 수 있어 열 때마다 이 함수로 만든다.
+ * `/{site}/{menuId}/subview.do?enc=base64("fnct1|@@|" + 인코딩한 글 주소 + "|@@|")`로 연다.
+ * 저장된 공지의 url은 예전 주소일 수 있어 K2Web 글은 열 때마다 이 함수로 만든다.
+ * 바깥 기사(언론 보도)는 그 기사 주소, K2Web이 아닌 사이트는 목록에서 만든 url을 그대로.
  */
-export function noticeViewUrl(n: { boardId: string; artclNo: string }): string {
-  const path = `/bbs/kor/${n.boardId}/${n.artclNo}/artclView.do`;
-  const menuId = HOMEPAGE_BOARDS.find(b => b.id === n.boardId)?.menuId;
-  // 모르는 게시판: layout=unknown이면 서버가 알맞은 화면으로 302
-  if (!menuId) return `${HOMEPAGE_BASE}${path}?layout=unknown`;
+export function noticeViewUrl(n: { boardId: string; artclNo: string; url?: string; extUrl?: string }): string {
+  if (n.extUrl) return n.extUrl;
+  const src = sourceById(n.boardId);
+  if (src && src.kind !== 'k2') return n.url || ''; // K2Web이 아니면 목록에서 만든 주소만 쓸 수 있음
+  // 모르는 게시판: 'site/bbs' 또는 번호만(kor). layout=unknown이면 서버가 알맞은 화면으로 302
+  const [site, bbs] = src?.site ? [src.site, src.bbs!] : n.boardId.includes('/') ? n.boardId.split('/') : ['kor', n.boardId];
+  const path = `/bbs/${site}/${bbs}/${n.artclNo}/artclView.do`;
+  if (!src?.menuId) return `${HOMEPAGE_BASE}${path}?layout=unknown`;
   const enc = btoa(`fnct1|@@|${encodeURIComponent(`${path}?`)}`);
-  return `${HOMEPAGE_BASE}/kor/${menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
+  return `${HOMEPAGE_BASE}/${site}/${src.menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
 }
 
 export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -51,10 +53,17 @@ const decode = (s: string) =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (m, d) => fromCode(d, m))
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
+
+/** 숫자 엔티티(&#128226; &#x27;) → 글자. 범위 밖이면 원문 그대로 */
+export function fromCode(d: string, raw: string): string {
+  const n = d[0] === 'x' || d[0] === 'X' ? parseInt(d.slice(1), 16) : Number(d);
+  return Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : raw;
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -90,31 +99,56 @@ export function parseYearSchedule(html: string, year: number): AcademicEvent[] {
   return events;
 }
 
-/** artclList 응답 HTML → 공지 목록 (고정 공지는 pinned) */
+/**
+ * artclList 응답 HTML → 공지 목록 (고정 공지는 pinned). 게시판 모양이 두 가지:
+ * - 표형: `<tbody><tr>` 행, 제목 `_artclTdTitle`(본문은 <strong>), 작성자·날짜 칸
+ * - 카드형(학과 게시판 일부): `<li><a class="artclLinkView">`, 제목 `.artclTitle`, 작성자 `<dt>작성자</dt><dd>`. 날짜 없음
+ * 글 번호는 `jf_viewArtcl('site', 'bbs', '번호'[, '바깥 주소'])` 또는 href에서. 언론 보도는 href가 '#'이고 넷째 인자가 기사 주소.
+ */
 export function parseBoardList(html: string, boardId: string): HomepageNotice[] {
   const out: HomepageNotice[] = [];
-  const tbody = (html || '').match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/);
-  if (!tbody) return out;
-  const rows = tbody[1].split(/<tr\b/).slice(1);
+  const src = html || '';
+  const isArticle = (r: string) => /jf_viewArtcl\(|\/artclView\.do/.test(r);
+  // 표형: 글 링크가 있는 <tr>. 카드형 글의 본문 미리보기에 <table>이 들어 있을 수 있어,
+  // <tbody>가 있다는 것만으로 표형이라 보지 않고 글 행이 있는지로 가른다
+  const tbody = src.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/);
+  const tableRows = tbody ? tbody[1].split(/<tr\b/).slice(1).filter(isArticle) : [];
+  const card = tableRows.length === 0 && /class="artclLinkView"/.test(src);
+  if (tableRows.length === 0 && !card) return out;
+  const rows = card ? src.split(/<li\b/).slice(1).filter(r => /class="artclLinkView"/.test(r)) : tableRows;
   for (const row of rows) {
-    const link = row.match(/href="\/bbs\/kor\/(\d+)\/(\d+)\/artclView\.do[^"]*"/);
-    if (!link) continue;
-    const strong = row.match(/<strong>([\s\S]*?)<\/strong>/);
-    const titleCell = row.match(/class="_artclTdTitle"[^>]*>([\s\S]*?)<\/td>/);
-    const title = decode(strong ? strong[1] : titleCell ? titleCell[1].replace(/<span[\s\S]*?<\/span>/g, '') : '');
+    const call = row.match(/jf_viewArtcl\('[^']*',\s*'\d+',\s*'(\d+)'(?:,\s*'([^']*)')?\)/);
+    const href = row.match(/href="[^"]*\/bbs\/[A-Za-z_0-9]+\/\d+\/(\d+)\/artclView\.do[^"]*"/);
+    const artclNo = call?.[1] || href?.[1];
+    if (!artclNo) continue;
+    let title: string;
+    if (card) {
+      const t = row.match(/class="artclTitle"[^>]*>([\s\S]*?)<\/div>/);
+      title = decode(t ? t[1] : '');
+    } else {
+      const strong = row.match(/<strong>([\s\S]*?)<\/strong>/);
+      const titleCell = row.match(/class="_artclTdTitle"[^>]*>([\s\S]*?)<\/td>/);
+      title = decode(strong ? strong[1] : titleCell ? titleCell[1].replace(/<span[\s\S]*?<\/span>/g, '') : '');
+    }
     const cell = (cls: string) => {
       const c = row.match(new RegExp(`class="${cls}"[^>]*>([\\s\\S]*?)</td>`));
       return c ? decode(c[1]) : '';
     };
-    out.push({
+    const writer = card ? row.match(/<dt>\s*작성자\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/) : null;
+    const ext = call?.[2]?.replace(/&amp;/g, '&');
+    const extUrl = ext && /^https?:\/\//.test(ext) ? ext : undefined;
+    const n: HomepageNotice = {
       boardId,
-      artclNo: link[2],
+      artclNo,
       title,
-      author: cell('_artclTdWriter'),
-      dateStr: cell('_artclTdRdate'),
+      author: card ? (writer ? decode(writer[1]) : '') : cell('_artclTdWriter'),
+      dateStr: card ? '' : cell('_artclTdRdate'),
       pinned: /_artclNotice/.test(row),
-      url: noticeViewUrl({ boardId: link[1], artclNo: link[2] }),
-    });
+      url: '',
+    };
+    if (extUrl) n.extUrl = extUrl;
+    n.url = noticeViewUrl(n);
+    out.push(n);
   }
   return out;
 }
@@ -156,9 +190,12 @@ export async function fetchYearSchedule(year: number): Promise<AcademicEvent[]> 
   return parseYearSchedule(String(resp.data ?? ''), year);
 }
 
+/** K2Web 게시판 첫 쪽. boardId는 출처 id ('24', 'domitory/1371') */
 export async function fetchBoard(boardId: string): Promise<HomepageNotice[]> {
+  const src = sourceById(boardId);
+  const [site, bbs] = src?.site ? [src.site, src.bbs!] : boardId.includes('/') ? boardId.split('/') : ['kor', boardId];
   const resp = await HttpClient.get({
-    url: `${HOMEPAGE_BASE}/bbs/kor/${boardId}/artclList.do`,
+    url: `${HOMEPAGE_BASE}/bbs/${site}/${bbs}/artclList.do`,
     params: { page: '1', row: String(NOTICE_ROWS) },
     headers,
   });

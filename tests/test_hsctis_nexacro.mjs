@@ -3676,8 +3676,124 @@ console.log('\nTest 55: Design token contrast & urgency...');
   console.log('  -> Test 55 Design tokens PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 57: 학교 새 글 출처 — K2Web 카드형·언론 보도, 도서관, SW사업단, 일자리센터, 학보 RSS, 학과 자동 추적
+// (HTML 모양은 2026-12-12 실제 사이트에서 확인한 것, 사람 이름만 바꿈)
+// -------------------------------------------------------------
+console.log('\nTest 57: School sources...');
+{
+  const hp = await import('../src/services/homepageScraper.ts');
+  const ss = await import('../src/services/schoolSources.ts');
+  const { SCHOOL_SOURCES, sourceById, deptSourcesFor, BASE_SOURCES } = await import('../src/data/schoolSources.ts');
+
+  // 출처 id는 겹치지 않고, 처음부터 있던 5개는 번호 그대로
+  assert.strictEqual(new Set(SCHOOL_SOURCES.map(s => s.id)).size, SCHOOL_SOURCES.length);
+  assert.deepStrictEqual(BASE_SOURCES.map(s => s.id), ['24', '273', '274', '275', '276']);
+  assert.deepStrictEqual(hp.HOMEPAGE_BOARDS[2], { id: '274', name: '학사', menuId: '4956' });
+  for (const s of SCHOOL_SOURCES.filter(s => s.kind === 'k2')) assert.ok(s.site && s.bbs && s.menuId, `${s.id} K2Web 정보`);
+
+  // 카드형 게시판 (학과): 날짜 없음, 제목은 말머리 포함
+  const cardHtml = `<ul class="_wizOdr artclList artclHorNum1">
+    <li class=""> <a href="/bbs/aisw/3140/338632/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '338632')" class="artclLinkView">
+      <div class="thumbnail"> </div> <div class="artclInfo"> <div class="artclTitle"> <strong>졸업요건(학적) 설명회 (11/24~25, 점심 제공)</strong> </div>
+      <dl> <dt>작성자</dt> <dd> 김조교 </dd> </dl> <dl> <dt>조회수</dt> <dd> 115 </dd> </dl> </div>
+      <div class="artclContent"> 본문 미리보기 <ul><li>목록</li></ul> </div> </a> </li>
+    <li class=""> <a href="/bbs/sis/3060/318632/artclView.do" onclick="jf_viewArtcl('sis', '3060', '318632')" class="artclLinkView">
+      <div class="artclInfo"> <div class="artclTitle"> [자전학생회] <strong>2026 봄 사진 콘테스트</strong> </div> </div> </a> </li></ul>`;
+  const card = hp.parseBoardList(cardHtml, 'aisw/3140');
+  assert.strictEqual(card.length, 2, '본문 안의 <li>는 글이 아님');
+  assert.deepStrictEqual([card[0].artclNo, card[0].title, card[0].author, card[0].dateStr, card[0].pinned], ['338632', '졸업요건(학적) 설명회 (11/24~25, 점심 제공)', '김조교', '', false]);
+  assert.strictEqual(card[1].title, '[자전학생회] 2026 봄 사진 콘테스트');
+  // 휴대폰 화면 주소: 그 사이트의 메뉴 화면 (2026-12-12 이 주소로 글이 열리는 것 확인)
+  assert.strictEqual(card[0].url, 'https://www.hs.ac.kr/aisw/16921/subview.do?enc=' + encodeURIComponent(btoa('fnct1|@@|' + encodeURIComponent('/bbs/aisw/3140/338632/artclView.do?'))));
+
+  // 표형 다른 사이트 (생활관) + 언론 보도(href '#', 넷째 인자가 바깥 기사)
+  const tr = (site, bbs, no, title, extra = '') => `<tr> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="${extra ? '#' : `/bbs/${site}/${bbs}/${no}/artclView.do`}" onclick="jf_viewArtcl('${site}', '${bbs}', '${no}'${extra ? `, '${extra}'` : ''})" class="artclLinkView"> <strong>${title}</strong> </a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.04</td> </tr>`;
+  const dorm = hp.parseBoardList(`<table><tbody>${tr('domitory', '1371', '338785', '[공지] 동계방학 단기입사 환불')}</tbody></table>`, 'domitory/1371');
+  assert.deepStrictEqual([dorm[0].artclNo, dorm[0].dateStr], ['338785', '2026.12.04']);
+  assert.ok(dorm[0].url.startsWith('https://www.hs.ac.kr/domitory/8191/subview.do?enc='));
+  const press = hp.parseBoardList(`<table><tbody>${tr('kor', '278', '338859', '[뉴스1] 피해자 구제 논의', 'https://www.news1.kr/local/6382311')}</tbody></table>`, '278');
+  assert.deepStrictEqual([press[0].artclNo, press[0].extUrl, press[0].url], ['338859', 'https://www.news1.kr/local/6382311', 'https://www.news1.kr/local/6382311']);
+  // 모르는 다른 사이트 게시판은 서버가 알맞은 화면으로 보내도록
+  assert.strictEqual(hp.noticeViewUrl({ boardId: 'foo/12', artclNo: '9' }), 'https://www.hs.ac.kr/bbs/foo/12/9/artclView.do?layout=unknown');
+
+  // 도서관
+  const lib = ss.parseHslibList(`<table><tbody>
+    <tr onclick="go_view('4976','default_notice_view');"> <th>157</th> <td class="text-left"> <a href="#link"> <span class="socialHSLIB">공지</span>2027년&nbsp;2월&nbsp;학위논문&nbsp;제출&nbsp;안내<span class="icon_list_new">N</span> </a>
+      <ul class="mobile_board_info visible-xs-block visible-sm-block"> <li>2026-12-10</li> </ul> </td> <td class="hidden-xs hidden-sm">2026-12-10</td> <td class="hidden-xs hidden-sm">27</td> </tr>
+    <tr onclick="go_view('4700','default_academicnotice_view');"> <th><img alt="공지"></th> <td class="text-left"> <a href="#link">이용 안내</a> </td> <td class="hidden-xs hidden-sm">2026-03-02</td> </tr>
+  </tbody></table>`, 'lib/notice');
+  assert.deepStrictEqual(lib.map(n => [n.artclNo, n.title, n.dateStr, n.pinned]), [['4976', '2027년 2월 학위논문 제출 안내', '2026.12.10', false], ['4700', '이용 안내', '2026.03.02', true]]);
+  assert.strictEqual(lib[0].url, 'https://hslib.hs.ac.kr/sb/default_notice_view.mir?sb_no=4976');
+  assert.strictEqual(lib[1].url, 'https://hslib.hs.ac.kr/sb/default_academicnotice_view.mir?sb_no=4700');
+  assert.strictEqual(hp.noticeViewUrl(lib[0]), lib[0].url, 'K2Web이 아니면 목록에서 만든 주소 그대로');
+  // 실제 응답은 class='socialHSLIB'(작은따옴표), 제목에 &apos;
+  const lib2 = ss.parseHslibList(`<tr onclick="go_view('4975','default_notice_view');"> <th>1</th> <td class="text-left"> <a href="#link" > <span class='socialHSLIB'>공지</span>&apos;서가&apos; 근로&#8231;장학생 </a> </td> </tr>`, 'lib/notice');
+  assert.strictEqual(lib2[0].title, "'서가' 근로‧장학생");
+  assert.strictEqual(hp.parseBoardList(`<table><tbody>${tr('kor', '278', '1', '경기언론인클럽, &apos;경기도형&apos;', 'https://x.kr/1')}</tbody></table>`, '278')[0].title, "경기언론인클럽, '경기도형'");
+
+  // SW사업단 공지 (고정 글 bo_notice)
+  const swRow = (no, title, pinned) => `<tr class="${pinned ? 'bo_notice' : ''}"> <td class="td_num2"> ${pinned ? '<strong class="notice_icon"><span>공지</span></strong>' : '283'} </td> <td class="td_subject"> <div class="bo_tit"> <a href="https://swuniv.hs.ac.kr/07_01/${no}"> <span class="ti">${title}</span> </a> </div> </td> <td class="td_name sv_use"><span class="sv_member">SW중심대학사업단</span></td> <td class="td_num">60</td> <td class="td_datetime">2026-12-10</td> </tr>`;
+  const sw = ss.parseSwNoticeList(`<table><tbody>${swRow('329', '[공지] 장학금 신청 안내', true)}${swRow('326', '[홍보] 해커톤 &amp; 캠프', false)}</tbody></table>`, 'sw/notice');
+  assert.deepStrictEqual(sw.map(n => [n.artclNo, n.title, n.pinned, n.dateStr]), [['329', '[공지] 장학금 신청 안내', true, '2026.12.10'], ['326', '[홍보] 해커톤 & 캠프', false, '2026.12.10']]);
+  assert.strictEqual(sw[0].url, 'https://swuniv.hs.ac.kr/07_01/329');
+
+  // SW사업단 프로그램 (카드 안의 <li>에 모집기간)
+  const prog = ss.parseSwProgramList(`<ul><li><a href="?wr_id=1667&amp;cate=7&amp;page="> <div class="imgW"> <span class="tag register">접수중</span> <img src="x.png" alt=""> </div>
+    <div class="txtW"> <p class="tag"></p> <p class="ti">「2026-2학기 SW포인트 장학금 신청」</p> <ul class="infoW"> <li class="register"> <p class="ti">모집기간</p> <p class="date">2026-12-01 09:00 ~ <br>2026-12-15 23:50</p> </li> </ul> </div> </a> </li></ul>`, 'sw/program');
+  assert.deepStrictEqual(prog, [{ boardId: 'sw/program', artclNo: '1667', title: '「2026-2학기 SW포인트 장학금 신청」', author: '접수중', dateStr: '2026.12.01', pinned: false,
+    url: 'https://swuniv.hs.ac.kr/06/01.php?wr_id=1667', period: '2026-12-01 09:00 ~ 2026-12-15 23:50' }]);
+
+  // 일자리센터 (JSON, 문자열로 와도)
+  const jb = ss.parseJobBoard(JSON.stringify({ code: 1, body: { total_count: 1, list: [{ id: '5647', board_id: '1000', title: '[홍보] 아카데미 모집 ', registered_date: '2026-12-07 10:50:08' }] } }), 'job/board');
+  assert.deepStrictEqual([jb[0].artclNo, jb[0].title, jb[0].dateStr, jb[0].url], ['5647', '[홍보] 아카데미 모집', '2026.12.07', 'https://job.hs.ac.kr/?m1=board&m2=board_detail&menu_id=1029&board_content_id=5647&board_id=1000']);
+  const jp = ss.parseJobPosting({ body: { list: [
+    { id: 1305, title: '인턴십 채용', company_name: '회사', posting_start_date: '2026-12-01 00:00:00', posting_end_date: '2026-12-20 23:59:59', registered_date: '2026-12-01 09:00:00' },
+    { id: 1306, title: '상시 채용', posting_start_date: '2026-12-02 00:00:00', posting_end_date: '9999-12-30 00:00:00' },
+  ] } }, 'job/posting');
+  assert.deepStrictEqual(jp.map(n => [n.artclNo, n.author, n.period, n.dateStr]), [['1305', '회사', '2026.12.01 ~ 2026.12.20', '2026.12.01'], ['1306', '', '2026.12.02 ~ 상시', '2026.12.02']]);
+  assert.strictEqual(jp[0].url, 'https://job.hs.ac.kr/?m1=recruitment&m2=recruitment_info&menu_id=1012&id=1305');
+  assert.deepStrictEqual(ss.parseJobBoard('오류', 'job/board'), []);
+
+  // 한신학보 RSS (http 링크 → https)
+  const rss = ss.parseRss(`<rss><channel><title>한신학보</title><item><title><![CDATA[[633호] "엄마의 정성" 테리로제]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=1547</link>
+    <description>설명</description><author>기자</author><pubDate>2026-12-11 11:54:10</pubDate></item></channel></rss>`, 'him');
+  assert.deepStrictEqual([rss[0].artclNo, rss[0].title, rss[0].dateStr, rss[0].url], ['1547', '[633호] "엄마의 정성" 테리로제', '2026.12.11', 'https://him.hs.ac.kr/news/articleView.html?idxno=1547']);
+
+
+  // 리뷰 반영 (Gemini Neon): 카드형 본문 미리보기의 <table>, 바깥 주소의 &amp;, 태그가 아닌 <…>, 그누보드 변형, 이모지·16진수 엔티티
+  const cardWithTable = cardHtml.replace('본문 미리보기', '<table><tbody><tr><td>졸업 학점</td></tr></tbody></table>');
+  assert.strictEqual(hp.parseBoardList(cardWithTable, 'aisw/3140').length, 2, '미리보기 표 때문에 표형으로 잘못 보지 않음');
+  assert.strictEqual(hp.parseBoardList(`<table><tbody>${tr('kor', '278', '2', '기사', 'https://n.kr/v?idx=1&amp;sec=2')}</tbody></table>`, '278')[0].url, 'https://n.kr/v?idx=1&sec=2');
+  assert.strictEqual(ss.parseRss('<item><title><![CDATA[<기획> 학사 개편 &amp; 일정]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=9</link></item>', 'him')[0].title, '<기획> 학사 개편 & 일정');
+  assert.deepStrictEqual(ss.parseJobPosting({ body: { list: [{ id: 1, title: '<추천채용> 인턴', company_name: '<주>한신' }] } }, 'job/posting').map(n => [n.title, n.author]), [['<추천채용> 인턴', '<주>한신']]);
+  assert.strictEqual(ss.parseJobBoard({ body: { list: [{ id: 5646, title: '고정', is_always_on_top: '1' }] } }, 'job/board')[0].pinned, true);
+  const swOdd = ss.parseSwNoticeList(`<table><tbody>
+    <tr class="even bo_notice"><td><a href="https://swuniv.hs.ac.kr/07_01/330?page=1"><span class="ti">새 고정 공지</span></a></td><td class="td_datetime">2026-12-12</td></tr>
+    <tr class="odd"><td><a href="/07_01/330"><span class="ti">새 고정 공지</span></a></td></tr></tbody></table>`, 'sw/notice');
+  assert.deepStrictEqual(swOdd.map(n => [n.artclNo, n.pinned]), [['330', true]], '여러 클래스·주소 뒤 파라미터·중복 행');
+  const progOdd = ss.parseSwProgramList(`<div class="banner"><a href="?wr_id=1667"><p class="ti">모집기간</p></a></div>
+    <ul><li><a class="card" href="?wr_id=1667&amp;cate=7" target="_self"><div class="txtW"><p class="ti">진짜 제목</p></div></a></li></ul>`, 'sw/program');
+  assert.deepStrictEqual(progOdd.map(n => n.title), ['진짜 제목'], '카드가 아닌 링크는 건너뛰고, 다른 속성이 붙은 <a>도 읽음');
+  assert.strictEqual(ss.parseRss('<item><title>&#128226; 장학 &#x27;안내&#x27;</title><link>https://him.hs.ac.kr/news/articleView.html?idxno=3</link></item>', 'him')[0].title, "📢 장학 '안내'");
+  assert.strictEqual(hp.noticeViewUrl({ boardId: 'lib/notice', artclNo: '4976' }), '', 'K2Web이 아닌데 주소가 없으면 없는 K2Web 주소를 만들지 않음');
+
+  // 새 글 판단은 출처 종류와 상관없이 같은 규칙
+  assert.deepStrictEqual(hp.findNewNotices(sw, 327).map(n => n.artclNo), ['329']);
+
+  // 학과 자동 추적: 학적의 학과·전공 이름으로
+  assert.deepStrictEqual(deptSourcesFor('AI·SW학').map(s => s.id), ['aisw/3140']);
+  assert.deepStrictEqual(deptSourcesFor('AI·SW계열', '인공지능').map(s => s.id), ['aisw/3140', 'aisw/3151']);
+  assert.deepStrictEqual(deptSourcesFor('경영학과').map(s => s.id), ['inno/1615']);
+  assert.deepStrictEqual(deptSourcesFor('국제관계학'), [], '없는 학과는 직접 고르기');
+  assert.deepStrictEqual(deptSourcesFor(undefined, ''), []);
+  assert.strictEqual(sourceById('lib/notice').kind, 'hslib');
+  console.log('  -> Test 57 School sources PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (56/56)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (57/57)');
 console.log('======================================================\n');
 
 
