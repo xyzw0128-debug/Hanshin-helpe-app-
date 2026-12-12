@@ -623,5 +623,6 @@ public class BackgroundSyncWorker extends Worker {
                 .putString(PREF_LAST_STATUS, status)
                 .putInt(PREF_ITEMS_COUNT, itemsCount)
                 .apply();
+        DeadlineWidgetProvider.refreshAll(context); // 확인이 멈췄으면 위젯에도 표시
     }
 }

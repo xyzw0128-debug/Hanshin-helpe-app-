@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppStateData } from '../types';
 import { getSystemStatus, openBatterySettings, SystemStatus } from '../services/appShell';
+import { AddWidgetButton } from './WidgetView';
 import { buildJobs } from './TodoAgenda';
 import { NotificationService } from '../services/notifications';
 
@@ -135,6 +136,9 @@ export const SetupView: React.FC<{
           )}
           {main(academicLoading ? '불러오는 중이에요' : '시간표 불러오기', () => onLoadAcademic().then(ok => (ok ? onNext() : setFailed(true))), academicLoading)}
           {!academicLoading && later('나중에 할게요')}
+          <h2 className="mt-7 text-title-m text-on-surface">홈 화면에서도 볼 수 있어요</h2>
+          <p className={`mt-1 ${sub}`}>마감이 가까운 일 3개를 위젯으로 보여 줘요.</p>
+          <AddWidgetButton quiet />
         </>
       )}
     </div>

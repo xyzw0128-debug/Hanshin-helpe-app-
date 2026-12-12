@@ -2,6 +2,8 @@ package kr.ac.hs.lmsnotifier;
 
 import android.app.AlarmManager;
 import android.content.ActivityNotFoundException;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -90,6 +92,27 @@ public class AppShellPlugin extends Plugin {
             }
         }
         openAppDetails(call);
+    }
+
+    /** 위젯의 과목 색 { colors: { 과목 이름: 색 번호 } } */
+    @PluginMethod
+    public void setCourseColors(PluginCall call) {
+        DeadlineReminders.setCourseColors(getContext(), call.getObject("colors"));
+        call.resolve();
+    }
+
+    /** 홈 화면에 "다가오는 마감" 위젯 추가 확인 창. 런처가 지원하지 않으면 supported=false */
+    @PluginMethod
+    public void pinWidget(PluginCall call) {
+        boolean ok = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            AppWidgetManager m = AppWidgetManager.getInstance(getContext());
+            ok = m != null && m.isRequestPinAppWidgetSupported()
+                    && m.requestPinAppWidget(new ComponentName(getContext(), DeadlineWidgetProvider.class), null, null);
+        }
+        JSObject ret = new JSObject();
+        ret.put("supported", ok);
+        call.resolve(ret);
     }
 
     /** 정확한 알람 허용 화면 (Android 12+, 마감 알림을 제시간에) */

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Eye, EyeOff, Info } from 'lucide-react';
+import { Bell, Eye, EyeOff, Info, LayoutGrid } from 'lucide-react';
 import { StudentProfile, UserConfig } from '../types';
 import { NotificationService, isValidDiscordWebhookUrl } from '../services/notifications';
 import { isReleaseBuild } from '../services/buildPolicy';
@@ -14,6 +14,7 @@ interface SettingsViewProps {
   onChangeAccount: (userId: string, userPw: string) => Promise<boolean>;
   /** 설정 > 알림 하위 화면 */
   onOpenNotifications: () => void;
+  onOpenWidget: () => void;
   /** 계정·앱 정보 (예전 전체메뉴에 있던 것) */
   profile: StudentProfile;
   onOpenAppInfo: () => void;
@@ -57,6 +58,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdate,
   onChangeAccount,
   onOpenNotifications,
+  onOpenWidget,
   profile,
   onOpenAppInfo,
   onOpenDesignLab,
@@ -108,6 +110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
         <NavRow icon={Bell} title="알림" description={config.pushNotificationsEnabled !== false ? '켜짐' : '모두 꺼짐'} onClick={onOpenNotifications} />
+        <NavRow icon={LayoutGrid} title="홈 화면 위젯" description="다가오는 마감 3개. 앱 아이콘 바로가기도 여기 있어요" onClick={onOpenWidget} />
       </div>
 
       <SectionTitle>화면</SectionTitle>

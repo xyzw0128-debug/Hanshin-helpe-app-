@@ -270,6 +270,7 @@ public class BackgroundSyncPlugin extends Plugin {
     public void recordSessionKicked(PluginCall call) {
         getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(BackgroundSyncWorker.PREF_SESSION_KICKED_AT, System.currentTimeMillis()).apply();
+        DeadlineWidgetProvider.refreshAll(getContext()); // 위젯에 "확인 못 함" 표시
         DebugLog.log(getContext(), "plugin", "app got kicked page (session "
                 + DebugLog.sessionTag(CookieManager.getInstance().getCookie(BackgroundSyncWorker.LMS_BASE))
                 + ", net " + DebugLog.network(getContext()) + ")");

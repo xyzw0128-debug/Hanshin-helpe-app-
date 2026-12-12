@@ -106,4 +106,22 @@ public class DeadlineRemindersTest {
         assertEquals("⏰ [과목] 마감 하루 전",
                 DeadlineReminders.notificationTitle(reminder("x", "2026.10.20 18:00"), DeadlineReminders.SLOT_D1));
     }
+
+    /** 위젯 글자: 마감 시각, 확인 시각, 높이에 맞춘 줄 수 (NOW = 2026-10-14 수요일) */
+    @Test
+    public void widgetTexts() {
+        assertEquals("오늘 23:59", DeadlineWidgetProvider.timeText(TodoListParser.parseDeadlineMs("2026.10.14 23:59:00"), NOW));
+        assertEquals("내일 09:00", DeadlineWidgetProvider.timeText(TodoListParser.parseDeadlineMs("2026.10.15 09:00:00"), NOW));
+        assertEquals("화 18:00", DeadlineWidgetProvider.timeText(TodoListParser.parseDeadlineMs("2026.10.20 18:00:00"), NOW));
+        assertEquals("10/21 18:00", DeadlineWidgetProvider.timeText(TodoListParser.parseDeadlineMs("2026.10.21 18:00:00"), NOW));
+        long checked = TodoListParser.parseDeadlineMs("2026.10.14 10:36:00");
+        assertEquals("외 3건, 10:36 확인", DeadlineWidgetProvider.meta(3, checked, false, NOW));
+        assertEquals("10:36 확인", DeadlineWidgetProvider.meta(0, checked, false, NOW));
+        assertEquals("확인 못 함, 10:36 기준", DeadlineWidgetProvider.meta(3, checked, true, NOW));
+        assertEquals("", DeadlineWidgetProvider.meta(0, 0, true, NOW));
+        assertEquals(3, DeadlineWidgetProvider.rowsForHeight(0, 1f));
+        assertEquals(1, DeadlineWidgetProvider.rowsForHeight(110, 1f));
+        assertEquals(3, DeadlineWidgetProvider.rowsForHeight(190, 1f));
+        assertEquals(2, DeadlineWidgetProvider.rowsForHeight(190, 1.3f));
+    }
 }

@@ -38,6 +38,7 @@ public final class DeadlineReminders {
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_D1 = "d1";
     private static final String KEY_H3 = "h3";
+    private static final String KEY_COLORS = "course_colors";
     private static final String KEY_SCHEDULED = "scheduled"; // 예약해 둔 알람 URI (다음 갱신 때 취소용)
     // 목록을 학교 서버와 마지막으로 맞춘 시각(epoch ms): 앱 동기화 성공·백그라운드 확인 성공. 위젯에 "14:30 확인"으로 표시, 로그아웃 때 지움
     private static final String KEY_CHECKED_AT = "checked_at";
@@ -215,9 +216,25 @@ public final class DeadlineReminders {
 
     /** 로그아웃: 목록과 예약을 모두 지움 */
     static synchronized void clear(Context context) {
-        prefs(context).edit().remove(KEY_CHECKED_AT).apply();
+        prefs(context).edit().remove(KEY_CHECKED_AT).remove(KEY_COLORS).apply();
         save(context, new ArrayList<>());
         reschedule(context);
+    }
+
+    /** 위젯의 과목 색: 과목 이름 → 색 번호(0~8). 앱이 시간표·과목 색을 정할 때마다 넘겨 줌 */
+    static JSONObject courseColors(Context context) {
+        try {
+            return new JSONObject(prefs(context).getString(KEY_COLORS, "{}"));
+        } catch (org.json.JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    static void setCourseColors(Context context, JSONObject colors) {
+        String next = colors == null ? "{}" : colors.toString();
+        if (next.equals(prefs(context).getString(KEY_COLORS, "{}"))) return;
+        prefs(context).edit().putString(KEY_COLORS, next).apply();
+        DeadlineWidgetProvider.refreshAll(context);
     }
 
     /** 목록을 학교 서버와 마지막으로 맞춘 시각 (아직 없거나 로그아웃 뒤면 0) */

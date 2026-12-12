@@ -18,7 +18,7 @@ import {
   clearLmsSession,
   syncNotificationPrefs,
 } from './services/backgroundSync';
-import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget } from './services/appShell';
+import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
 import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
@@ -53,6 +53,7 @@ import { ScheduleCalendar } from './components/ScheduleCalendar';
 import { TimetableBoard } from './components/TimetableBoard';
 import { AcademicHub, AcademicHubHeader } from './components/AcademicHub';
 import { GuestTab, GuestView } from './components/GuestView';
+import { WidgetView } from './components/WidgetView';
 import { SetupState, setupSteps, SetupView } from './components/SetupView';
 import { SchoolNoticeSheet, ScheduleSheet, ScheduleItem, buildScheduleItems, groupSchedule } from './components/NewsViews';
 import {
@@ -93,11 +94,12 @@ const CREDENTIALS_REJECTED_NOTICE =
 export type { MainTab } from './utils/navHistory';
 
 /** 화면 위에 쌓이는 하위 화면 */
-type Subpage = 'settings' | 'notifications' | 'rules' | 'appInfo' | 'licenses' | 'designLab';
+type Subpage = 'settings' | 'notifications' | 'widget' | 'rules' | 'appInfo' | 'licenses' | 'designLab';
 
 const SUBPAGE_TITLES: Record<Subpage, string> = {
   settings: '설정',
   notifications: '알림',
+  widget: '홈 화면 위젯',
   rules: '학사 규정',
   appInfo: '앱 정보',
   licenses: '오픈소스 라이선스',
@@ -924,6 +926,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.subjectTheme = subjectTheme;
   }, [subjectTheme]);
+  // 홈 화면 위젯에도 같은 과목 색 (한 가지 색·무채색이면 색 네모 없이)
+  useEffect(() => {
+    if (!config?.userId || !config?.userPw) return;
+    const map: Record<string, number> = {};
+    if (subjectTheme !== 'one' && subjectTheme !== 'gray') {
+      for (const x of [...state.assignments, ...state.lectures]) {
+        const c = colors.get(x.courseId);
+        if (c !== undefined && x.courseNm) map[x.courseNm] = c;
+      }
+      for (const c of state.courses) if (colors.has(c.course_id)) map[c.course_nm] = colors.get(c.course_id)!;
+    }
+    setWidgetColors(map);
+  }, [colors, subjectTheme, state.assignments, state.lectures, state.courses, config?.userId, config?.userPw]);
   // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
   const schoolDeadlines = useMemo(() => {
     if (!config || config.pushNotificationsEnabled === false) return [];
@@ -1596,6 +1611,7 @@ export const App: React.FC = () => {
               onUpdate={updateConfig}
               onChangeAccount={changeAccount}
               onOpenNotifications={() => openSubpage('notifications')}
+              onOpenWidget={() => openSubpage('widget')}
               profile={profile}
               onOpenAppInfo={() => openSubpage('appInfo')}
               onOpenDesignLab={() => openSubpage('designLab')}
@@ -1606,6 +1622,7 @@ export const App: React.FC = () => {
             />
           )}
           {topSubpage === 'notifications' && <NotificationSettingsView config={config} onUpdate={updateConfig} />}
+          {topSubpage === 'widget' && <WidgetView state={state} colors={colors} />}
           {topSubpage === 'appInfo' && <AppInfoView onOpenLicenses={() => openSubpage('licenses')} />}
           {topSubpage === 'licenses' && <LicensesView />}
           {topSubpage === 'designLab' && (
