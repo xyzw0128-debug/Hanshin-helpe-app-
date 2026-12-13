@@ -71,6 +71,7 @@ export const ScheduleCalendar: React.FC<{
         <span className="flex-1 min-w-0">
           <span className="block text-body-l font-semibold text-on-surface break-keep">{i.title}</span>
           <span className="block text-body-s text-on-surface-muted">
+            {i.program ? '이룸 비교과 신청 · ' : ''}
             {new Date(to).getFullYear() > 2100 ? '언제나' : from === to ? md(from) : `${md(from)}부터 ${md(to)}까지`}
           </span>
         </span>

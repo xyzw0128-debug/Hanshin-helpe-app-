@@ -3,6 +3,7 @@ import { Home, ListTodo, Megaphone, CalendarDays, GraduationCap, CheckCircle, Mo
 import { HeaderTabs } from './components/TabHeader';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, HomepageNotice, StudentProfile, AcademicData, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
+import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubject';
 import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES, upcomingForHome } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
@@ -95,6 +96,7 @@ const loadHsctis = () =>
   }));
 
 const loadUcheck = () => import('./services/ucheckScraper');
+const loadEroom = () => import('./services/eroomScraper');
 
 const CREDENTIALS_REJECTED_NOTICE =
   '저장된 비밀번호가 맞지 않아 로그아웃했어요. 포털 비밀번호를 바꿨다면 새 비밀번호로 로그인해 주세요. (여러 번 틀리면 포털 계정이 잠길 수 있어요)';
@@ -503,7 +505,7 @@ export const App: React.FC = () => {
       const hasAccount = !!(cfg.userId && cfg.userPw);
       // 저장된 목록으로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로)
       if (hasAccount) {
-        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage, st.academicData?.applicationPeriods).catch(e =>
+        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage, st.academicData?.applicationPeriods, schedulePrograms(st)).catch(e =>
           console.warn('Reminder sync failed', e)
         );
       }
@@ -687,11 +689,11 @@ export const App: React.FC = () => {
 
   /** 전자출결 과목별·주차별 출석 (9b-2). 이 계정 상태에 붙이므로 받는 사이 로그아웃·계정 전환이면 버림 */
   const classAttendanceBusyRef = useRef(false);
-  const refreshClassAttendance = () => {
+  const refreshClassAttendance = (): Promise<void> => {
     const userAtStart = configRef.current?.userId;
-    if (!userAtStart || classAttendanceBusyRef.current) return;
+    if (!userAtStart || classAttendanceBusyRef.current) return Promise.resolve();
     classAttendanceBusyRef.current = true;
-    Promise.all([loadUcheck(), loadHsctis()])
+    return Promise.all([loadUcheck(), loadHsctis()])
       .then(([m, h]) => m.fetchClassAttendance(h.HsctisAuthService.getStudentNo()))
       .then(courses => {
         const cur = stateRef.current;
@@ -708,6 +710,56 @@ export const App: React.FC = () => {
       .catch(e => debugLog('ucheck', '전자출결 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
       .finally(() => {
         classAttendanceBusyRef.current = false;
+      });
+  };
+
+  /**
+   * 이룸 교내비교과 신청 기간 (9c). 받는 사이 로그아웃·계정 전환이면 버림.
+   * 새 프로그램 알림(설정에서 켠 경우만): 나에게 해당하는 것 중 처음 보는 것. 처음 받을 때는 기록만
+   */
+  const nonsubjectBusyRef = useRef(false);
+  const refreshNonsubject = () => {
+    const userAtStart = configRef.current?.userId;
+    if (!userAtStart || nonsubjectBusyRef.current) return;
+    nonsubjectBusyRef.current = true;
+    loadEroom()
+      .then(m => m.fetchOpenPrograms())
+      .then(programs => {
+        const cur = stateRef.current;
+        if (!cur.academicData || configRef.current?.userId !== userAtStart) return;
+        const withPrograms: AppStateData = { ...cur, academicData: { ...cur.academicData, nonsubject: { fetchedAt: Date.now(), programs } } };
+        const mine = schedulePrograms(withPrograms);
+        const { fresh, seen } = findNewPrograms(mine, cur.seenProgramIds);
+        const cfg = configRef.current;
+        if (fresh.length > 0 && cfg?.nonsubjectNewAlert && cfg.pushNotificationsEnabled !== false) {
+          const p = fresh[0];
+          const end = displayEnd(p.applyEnd);
+          const until = `${end.slice(5, 7)}.${end.slice(8, 10)} ${end.slice(11)}`;
+          if (fresh.length === 1) {
+            NotificationService.sendLocalNotification('🎓 새 비교과 프로그램', `${p.title} (${until} 신청 마감)`, `er_new_${p.id}`, {
+              open: 'news:schedule',
+              itemId: `er_${p.id}`,
+            });
+          } else {
+            NotificationService.sendLocalNotification(`🎓 새 비교과 프로그램 ${fresh.length}개`, `${p.title} 외 ${fresh.length - 1}개`, `er_new_${fresh.length}_${p.id}`, {
+              open: 'news:schedule',
+            });
+          }
+        }
+        const nextState: AppStateData = { ...withPrograms, seenProgramIds: seen };
+        stateRef.current = nextState;
+        setState(nextState);
+        saveAppState(nextState);
+        // 비교과 마감 알림(카테고리 '비교과'·직접 켠 것) 다시 예약
+        if (cfg) {
+          syncDeadlineReminders(nextState.assignments, nextState.lectures, cfg, undefined, nextState.homepage, nextState.academicData?.applicationPeriods, mine).catch(e =>
+            console.warn('Reminder sync failed', e)
+          );
+        }
+      })
+      .catch(e => debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
+      .finally(() => {
+        nonsubjectBusyRef.current = false;
       });
   };
 
@@ -748,6 +800,7 @@ export const App: React.FC = () => {
         majorRequests: fetched.majorRequests ?? prev?.majorRequests,
         applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
         classAttendance: prev?.classAttendance,
+        nonsubject: prev?.nonsubject,
       };
       const nextState: AppStateData = {
         ...stateRef.current,
@@ -764,12 +817,15 @@ export const App: React.FC = () => {
         configRef.current || config,
         undefined,
         nextState.homepage,
-        academicData.applicationPeriods
+        academicData.applicationPeriods,
+        schedulePrograms(nextState)
       ).catch(e => console.warn('Reminder sync failed', e));
       academicSyncFailedRef.current = false;
       // 전자출결(강의실 출석): 종합정보 로그인이 남긴 SSO 세션으로 이어서 받음. 시간표 표시를 늦추지 않게 기다리지 않고,
       // 실패하면 이전 값 유지 (비밀번호로 다시 로그인하지 않음)
-      refreshClassAttendance();
+      // 이룸 교내비교과(9c): 같은 SSO 세션으로, 전자출결이 끝난 뒤에. 실패하면 이전 값 유지
+      //   (12-12 에뮬레이터 실계정: 둘이 동시에 SSO checkSession을 부르면 전자출결이 세션을 못 엶. 따로 하면 둘 다 됨)
+      refreshClassAttendance().finally(refreshNonsubject);
       debugLog('academic', '학사 동기화 완료', {
         semesters: academicData.gradeSummary?.semesters.length ?? 0,
         timetableSlots: academicData.timetable.length,
@@ -841,7 +897,8 @@ export const App: React.FC = () => {
           next,
           undefined,
           stateRef.current.homepage,
-          stateRef.current.academicData?.applicationPeriods
+          stateRef.current.academicData?.applicationPeriods,
+          schedulePrograms(stateRef.current)
         ).catch(e =>
           console.warn('Reminder sync failed', e)
         );
@@ -966,15 +1023,21 @@ export const App: React.FC = () => {
 
   // ---------- 탭 이동 ----------
   // 학사 > 일정 = 홈페이지 학사일정 + 종합정보 신청 기간
+  // 비교과는 나에게 해당하고 마감 전인 것만 (마감이 지나면 다음 nowMs 갱신 때 빠짐)
+  const myPrograms = useMemo(
+    () => schedulePrograms(state, nowMs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept, nowMs]
+  );
   const scheduleItems = useMemo(
-    () => buildScheduleItems(state.homepage, state.academicData?.applicationPeriods),
-    [state.homepage, state.academicData?.applicationPeriods]
+    () => buildScheduleItems(state.homepage, state.academicData?.applicationPeriods, myPrograms),
+    [state.homepage, state.academicData?.applicationPeriods, myPrograms]
   );
   const scheduleGroups = useMemo(() => groupSchedule(scheduleItems, nowMs), [scheduleItems, nowMs]);
   // 카테고리를 켜면 알림이 가는 일정 (일정 상세의 '이 일정 알림' 토글이 실제 예약과 같게)
   const scheduleCandidates = useMemo(
-    () => scheduleAlertCandidateIds(state.homepage, state.academicData?.applicationPeriods, nowMs),
-    [state.homepage, state.academicData?.applicationPeriods, nowMs]
+    () => scheduleAlertCandidateIds(state.homepage, state.academicData?.applicationPeriods, nowMs, myPrograms),
+    [state.homepage, state.academicData?.applicationPeriods, nowMs, myPrograms]
   );
   // 학사 화면에 보여 줄 관련 신청 기간: 진행 중·예정, 오래 열려 있는 상시성 기간은 뺌
   const activeSchedule = useMemo(
@@ -1039,9 +1102,9 @@ export const App: React.FC = () => {
   // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
   const schoolDeadlines = useMemo(() => {
     if (!config || config.pushNotificationsEnabled === false) return [];
-    const on = new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs).map(r => r.id));
+    const on = new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs, myPrograms).map(r => r.id));
     return scheduleItems.filter(i => on.has(i.id));
-  }, [state.homepage, state.academicData?.applicationPeriods, config?.pushNotificationsEnabled, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs]);
+  }, [state.homepage, state.academicData?.applicationPeriods, config?.pushNotificationsEnabled, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs, myPrograms]);
   // 마감 임박에 이미 섞인 일정은 빼고 (결정 1: 나머지만 다가오는 학교 일정에)
   const homeUpcomingSchedule = useMemo(() => {
     const mixed = new Set(schoolDeadlines.map(i => i.id));
@@ -1129,7 +1192,8 @@ export const App: React.FC = () => {
         }
       }
     } else if (pending.kind === 'schedule') {
-      const items = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods);
+      // 비교과는 마감이 지난 것도 (마감 알림을 마감 뒤에 눌러도 상세가 열리게)
+      const items = buildScheduleItems(st.homepage, st.academicData?.applicationPeriods, schedulePrograms(st, 0));
       let item = items.find(x => x.id === pending.itemId);
       // 홈페이지 학사일정을 받기 전에 보낸 신청 기간 알림(hs_period_)은 이제 겹치는 홈페이지 항목으로 보일 수 있음
       if (!item && pending.itemId.startsWith('hs_period_')) {

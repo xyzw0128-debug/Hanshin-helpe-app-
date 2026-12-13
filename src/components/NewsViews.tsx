@@ -1,5 +1,6 @@
 import React from 'react';
-import { HomepageData, HomepageNotice } from '../types';
+import { HomepageData, HomepageNotice, NonsubjectProgram } from '../types';
+import { displayEnd, programDetailUrl } from '../utils/nonsubject';
 import { noticeViewUrl } from '../services/homepageScraper';
 import { SCHOOL_SOURCES, sourceById } from '../data/schoolSources';
 import { schoolDate } from '../utils/schoolRead';
@@ -62,16 +63,23 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
   return (
     <Sheet title="일정" onClose={onClose}>
       <p className="text-[20px] leading-[28px] font-bold text-on-surface break-keep">{item.title}</p>
-      <p className="mt-1 text-body-l text-on-surface">{item.startDate === item.endDate ? longDate(item.startDate) : `${longDate(item.startDate)}부터 ${longDate(item.endDate)}까지`}</p>
+      {item.program ? (
+        <p className="mt-1 text-body-l text-on-surface">
+          신청 {longDateTime(item.program.applyStart)}부터 {longDateTime(displayEnd(item.program.applyEnd))}까지
+        </p>
+      ) : (
+        <p className="mt-1 text-body-l text-on-surface">{item.startDate === item.endDate ? longDate(item.startDate) : `${longDate(item.startDate)}부터 ${longDate(item.endDate)}까지`}</p>
+      )}
       <p className="mt-1 mb-4 text-body-m text-on-surface-muted break-keep">
         {status}
-        {!closed && ' 시각 정보가 없어서 마지막 날 18시를 마감으로 봐요.'}
-              </p>
+        {!closed && !item.program && ' 시각 정보가 없어서 마지막 날 18시를 마감으로 봐요.'}
+      </p>
+      {item.program && <ProgramFacts p={item.program} />}
       {children}
       {!closed && (
         <button
           onClick={() =>
-            addDeadlineToCalendar({ title: item.title, courseNm: '학사일정', deadlineMs: item.deadlineMs, deadlineStr: item.endDate }).catch(e =>
+            addDeadlineToCalendar({ title: item.title, courseNm: item.program ? '비교과' : '학사일정', deadlineMs: item.deadlineMs, deadlineStr: item.endDate }).catch(e =>
               alert(e?.message || '캘린더를 열 수 없습니다.')
             )
           }
@@ -85,9 +93,41 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
           종합정보에서 신청하기
         </button>
       )}
+      {item.program && (
+        <button onClick={() => openExternal(programDetailUrl(item.program!.id))} className="w-full min-h-12 text-body-l font-semibold text-primary">
+          이룸에서 신청하기
+        </button>
+      )}
     </Sheet>
   );
 };
+
+/** 비교과 카드 내용: 주관·교육기간·대상·인원·마일리지 */
+const ProgramFacts: React.FC<{ p: NonsubjectProgram }> = ({ p }) => {
+  const rows: Array<[string, string]> = [
+    ['주관', p.org],
+    ['교육', p.eduStart ? `${longDateTime(p.eduStart)} ~ ${longDateTime(p.eduEnd)}` : ''],
+    ['대상', p.target],
+    ['인원', p.capacity ? `신청 ${p.applicants ?? 0}명 / 정원 ${p.capacity}명` : p.applicants != null ? `신청 ${p.applicants}명` : ''],
+    ['마일리지', p.mileage != null ? `${p.mileage}점` : ''],
+  ].filter((r): r is [string, string] => !!r[1]);
+  return (
+    <div className="mb-4">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-body-m">
+        {rows.map(([k, v]) => (
+          <React.Fragment key={k}>
+            <dt className="text-on-surface-muted">{k}</dt>
+            <dd className="text-on-surface break-keep">{v}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+      <p className="mt-2 text-body-m text-on-surface-muted break-keep">이룸 웹은 다시 로그인해야 할 수 있어요.</p>
+    </div>
+  );
+};
+
+/** "2026-12-21 00:00" → "12월 21일 (월) 00:00" */
+const longDateTime = (s: string) => `${longDate(s.slice(0, 10))} ${s.slice(11)}`;
 
 const longDate = (iso: string) => {
   const d = new Date(...ymd(iso));

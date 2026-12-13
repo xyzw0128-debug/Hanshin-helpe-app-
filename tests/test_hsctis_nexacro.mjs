@@ -4224,8 +4224,196 @@ console.log('\nTest 61: U-Check class attendance...');
   console.log('  -> Test 61 U-Check class attendance PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 62: 이룸 교내비교과 (9c) — 목록 카드 파싱(12-12 실제 카드 구조), 나에게 해당하는지, 새 프로그램, 학교 일정·알림, 세션 열기
+// -------------------------------------------------------------
+console.log('\nTest 62: e-Room non-subject programs...');
+{
+  const es = await import('../src/services/eroomScraper.ts');
+  const ns = await import('../src/utils/nonsubject.ts');
+  const sc = await import('../src/utils/schedule.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+  // 12-12 이룸 목록 카드 구조 그대로 (이미지·썸네일 주소만 줄임)
+  const card = (o) => `<li class="first"><!-- cont_box --><div class="cont_box"><!-- img_wrap --><div class="img_wrap"><a href="#" class="detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;,&quot;paginationInfo.currentPageNo&quot;:&quot;1&quot;}"><img src="/t.do" id="repnImg" alt=".."></a></div><!-- //img_wrap --><div class="desc_wrap"><!-- text_wrap --><div class="text_wrap"><!-- label_box --><div class="label_box"><a href="#" class="btn01 col08 detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;}"><span>${o.label || '모집중'}</span></a></div><!-- //label_box --><ul class="major_type"><li class="first">학생상담센터</li><li>진로심리상담프로그램</li><li>상담</li><li class="last">상담/컨설팅</li></ul><a href="#" class="tit ellipsis detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;,&quot;paginationInfo.currentPageNo&quot;:&quot;1&quot;}">${o.title || '[학생상담센터] 자존감 향상 집단상담 &#39;나답게 살기&#39;'}</a><p class="desc ellipsis">설명</p></div><!-- //text_wrap --><!-- info_wrap --><div class="info_wrap"><dl><dt>신청기간</dt><dd>${o.apply}</dd></dl><dl><dt>교육기간</dt><dd>2026.12.22 10:00~2027.01.06 13:00</dd></dl><dl><!-- 2019-07-11 김형섭 신청대상 표시 학과로 변경--><dt>신청대상</dt><dd> ${o.target || '학부'}&nbsp; </dd></dl><dl><dt>신청신분</dt><dd><div class="cdDiv">학생</div></dd></dl></div><!-- //info_wrap --></div></div><!-- //cont_box --><div class="etc_cont"><ul class="rq_desc"><li class="info first"><dl><dt>마일리지</dt><dd>75</dd></dl></li><li class="cnt"><dl><dt>신청자</dt><dd>6</dd></dl><dl><dt>대기자</dt><dd>3</dd></dl><dl><dt>모집정원</dt><dd>6</dd></dl><p class="cnt_desc">모집이 마감된 프로그램입니다.</p></li></ul></div></li>`;
+  const page = (cards) => `<html><form id="sppiinpSearch" action="/ptfol/imng/icmpNsbjtPgm/findIcmpNsbjtPgmList.do"></form><ul>${cards.join('')}</ul><div class="pageList"></div></html>`;
+
+  const list = es.parseProgramList(page([
+    card({ id: 'ac0a1014df13bb9fe7349db4ab4724a8', apply: '2026.11.30 00:00~2026.12.21 00:00' }),
+    card({ id: 'bb01', apply: '2026.11.13 00:00~ 2026.11.17 18:00', title: '[사회복지학] 나눔제 &amp; 축제', target: '사회복지학' }),
+    card({ id: 'bb01', apply: '2026.11.13 00:00~2026.11.17 18:00' }), // 같은 id 두 번
+    card({ id: 'bad', apply: '미정' }), // 신청기간 없음 → 뺌
+    card({ id: 'staff', apply: '2026.12.01 00:00~2026.12.30 18:00' }).replace('<div class="cdDiv">학생</div>', '<div class="cdDiv">교직원</div>'), // 학생 신청 불가 → 뺌
+    card({ id: 'notitle', apply: '2026.12.01 00:00~2026.12.30 18:00', title: ' ' }), // 제목 없음 → 뺌
+  ]));
+  assert.strictEqual(list.length, 2);
+  assert.strictEqual(es.splitCards(page([card({ id: 'a', apply: 'x' }), card({ id: 'b', apply: 'x' })])).length, 2, '걸러지기 전 카드 수');
+  // 마지막 카드에 교육기간이 없어도 쪽 아래 다른 글을 읽지 않음, dt 속성·주석이 끼어도 읽음
+  const tail = es.parseProgramList(page([card({ id: 'z', apply: '2026.12.01 00:00~2026.12.30 18:00' }).replace(/<dl><dt>교육기간<\/dt><dd>[^<]*<\/dd><\/dl>/, '').replace('<dt>신청대상</dt>', '<dt class="x">신청대상</dt><!-- c -->')]).replace('<div class="pageList"></div>', '<div class="pageList"><dl><dt>교육기간</dt><dd>2020.01.01 00:00~2020.01.02 00:00</dd></dl></div>'));
+  assert.strictEqual(tail[0].eduStart, '');
+  assert.strictEqual(tail[0].target, '학부');
+  assert.deepStrictEqual(list[0], {
+    id: 'ac0a1014df13bb9fe7349db4ab4724a8', title: "[학생상담센터] 자존감 향상 집단상담 '나답게 살기'", org: '학생상담센터',
+    kinds: ['진로심리상담프로그램', '상담', '상담/컨설팅'], applyStart: '2026-11-30 00:00', applyEnd: '2026-12-21 00:00',
+    eduStart: '2026-12-22 10:00', eduEnd: '2027-01-06 13:00', target: '학부', mileage: 75, applicants: 6, capacity: 6,
+  });
+  assert.strictEqual(list[1].title, '[사회복지학] 나눔제 & 축제');
+  assert.strictEqual(list[1].applyEnd, '2026-11-17 18:00', '물결 뒤 공백');
+  assert.deepStrictEqual(es.parseRange('2026.3.2~2026.3.9'), ['2026-03-02 00:00', '2026-03-09 23:59'], '시각 없으면 끝은 23:59');
+
+  // 나에게 해당하는지: 한신대학교·학부만은 모두, 학과 묶음은 이름이 같을 때만 ('과' 끝말 무시, 비슷한 이름은 아님)
+  const P = (target) => ({ ...list[0], target });
+  const me = ['사회학', undefined, ''];
+  assert.ok(ns.isProgramForMe(P('한신대학교'), []));
+  assert.ok(ns.isProgramForMe(P('학부'), []));
+  assert.ok(!ns.isProgramForMe(P(''), ['사회학']), '대상 칸을 못 읽으면 숨김');
+  assert.ok(ns.isProgramForMe(P('철학 철학과 인문융합대학'), ['철학과']));
+  assert.ok(ns.isProgramForMe(P('재활학과 재활상담학과 재활학 재활상담학'), ['재활상담학']));
+  assert.ok(!ns.isProgramForMe(P('사회복지학'), me), '사회학 ↔ 사회복지학은 다름');
+  assert.ok(ns.isProgramForMe(P('사회학'), me));
+  assert.ok(!ns.isProgramForMe(P('인문융합대학 중국어문화콘텐츠학 학부'), me), '학과 묶음에 학부가 섞여도 학과 기준');
+  assert.ok(!ns.isProgramForMe(P('AI·SW계열'), []), '내 학과를 모르면 학과 한정은 숨김');
+
+  // 마감 전 + 나에게 해당
+  const NOW = new Date(2026, 11, 12, 12, 0).getTime();
+  const mine = ns.myOpenPrograms([...list, { ...list[0], id: 'late', applyEnd: '2026-12-12 11:59' }], ['국어국문학'], NOW);
+  assert.deepStrictEqual(mine.map(p => p.id), ['ac0a1014df13bb9fe7349db4ab4724a8']);
+  assert.deepStrictEqual(ns.schedulePrograms({ academicData: { nonsubject: { fetchedAt: 0, programs: list }, studentRecord: { dept: '사회복지학', major: '' } } }, NOW).map(p => p.id),
+    ['ac0a1014df13bb9fe7349db4ab4724a8'], '마감 지난 사회복지학 프로그램은 빠짐');
+
+  // 새 프로그램: 처음은 기록만, 그다음부터 처음 보는 것
+  const first = ns.findNewPrograms(mine, undefined);
+  assert.deepStrictEqual(first.fresh, []);
+  assert.deepStrictEqual(first.seen, ['ac0a1014df13bb9fe7349db4ab4724a8']);
+  const second = ns.findNewPrograms([...mine, { ...list[0], id: 'new1' }], first.seen);
+  assert.deepStrictEqual(second.fresh.map(p => p.id), ['new1']);
+  assert.deepStrictEqual(second.seen, ['ac0a1014df13bb9fe7349db4ab4724a8', 'new1']);
+  // 지금 보이는 것은 뒤로 옮겨 500개 밖으로 밀려나지 않음
+  const kept = ns.findNewPrograms(mine, ['ac0a1014df13bb9fe7349db4ab4724a8', ...Array.from({ length: 600 }, (_, i) => `x${i}`)]);
+  assert.strictEqual(kept.seen[kept.seen.length - 1], 'ac0a1014df13bb9fe7349db4ab4724a8');
+  assert.deepStrictEqual(kept.fresh, []);
+  assert.strictEqual(ns.findNewPrograms(mine, Array.from({ length: 600 }, (_, i) => `x${i}`)).seen.length, 500);
+
+  // 학교 일정: 'er_' id, 자정 마감은 전날까지, 이룸이 준 마감 시각 그대로, 카테고리 '비교과'
+  const items = sc.buildScheduleItems(undefined, undefined, mine);
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].id, 'er_ac0a1014df13bb9fe7349db4ab4724a8');
+  assert.strictEqual(items[0].startDate, '2026-11-30');
+  assert.strictEqual(items[0].endDate, '2026-12-20', '12.21 00:00 마감 = 20일까지');
+  assert.strictEqual(items[0].deadlineMs, new Date(2026, 11, 21, 0, 0).getTime());
+  assert.strictEqual(items[0].rawDate, '11.30 00:00 ~ 12.20 24:00', '자정 마감은 전날 24:00으로 표시');
+  assert.strictEqual(ns.displayEnd('2027-01-01 00:00'), '2026-12-31 24:00');
+  assert.strictEqual(ns.displayEnd('2026-12-21 18:00'), '2026-12-21 18:00');
+  // 알림: 기본 꺼짐, '비교과' 카테고리나 일정 상세에서 켜면. 제목에 '수강'이 있어도 수업 카테고리로 가지 않음
+  const lec = { ...mine[0], id: 'c2', title: '[교수학습지원센터] 수강 전략 특강' };
+  assert.deepStrictEqual(sc.buildScheduleAlertReminders(undefined, undefined, {}, NOW, [mine[0], lec]), []);
+  assert.deepStrictEqual(sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertCategories: ['class'] }, NOW, [mine[0], lec]), []);
+  const on = sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertCategories: ['nonsubject'] }, NOW, [mine[0], lec]);
+  assert.deepStrictEqual(on.map(r => r.id), ['er_ac0a1014df13bb9fe7349db4ab4724a8', 'er_c2']);
+  assert.strictEqual(on[0].kind, 'schedule');
+  const one = sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertOverrides: { er_c2: true } }, NOW, [mine[0], lec]);
+  assert.deepStrictEqual(one.map(r => r.id), ['er_c2']);
+  assert.ok(sc.scheduleAlertCandidateIds(undefined, undefined, NOW, mine).has('er_ac0a1014df13bb9fe7349db4ab4724a8'));
+  assert.ok(!sc.isScheduleAlertOn({ ...items[0] }, { scheduleAlertCategories: ['class', 'other'] }));
+
+  // 받기: 세션 없음(로그인 화면으로 302) → checkSession(이룸 client_id) → loginProc(토큰, Referer sso2, 리다이렉트 안 따라감) → 목록
+  //   한 쪽 10개가 모두 마감 전이면 다음 쪽, 마감 전이 하나도 없는 쪽에서 멈춤. 비밀번호 로그인은 하지 않음
+  const origGet = HttpClient.get, origPost = HttpClient.post;
+  const calls = [];
+  let loggedIn = false;
+  const open10 = Array.from({ length: 10 }, (_, i) => card({ id: `o${i}`, apply: '2026.12.01 00:00~2026.12.30 18:00' }));
+  const pages = {
+    1: page(open10),
+    2: page([card({ id: 'o10', apply: '2026.12.01 00:00~2026.12.31 18:00' }), ...Array.from({ length: 9 }, (_, i) => card({ id: `c${i}`, apply: '2026.11.01 00:00~2026.11.30 18:00' }))]),
+    3: page(Array.from({ length: 10 }, (_, i) => card({ id: `d${i}`, apply: '2026.10.01 00:00~2026.10.30 18:00' }))),
+    4: page(open10),
+  };
+  try {
+    HttpClient.get = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      if (path.includes('checkSession.do')) {
+        calls.push('GET checkSession');
+        assert.strictEqual(o.params.client_id, '9942b96973b3473e9a745dcfbf0025d6');
+        assert.strictEqual(o.params.redirect_uri, 'https://result.hs.ac.kr/comm/login/user/loginProc.do');
+        assert.ok(o.disableRedirects, 'SSO 리다이렉트는 따라가지 않음');
+        // 12-13 실제 응답 모양 (세션이 있으면 action이 redirect_uri)
+        return { status: 200, headers: {}, url: '', data: '<form id="returnForm" action="https://result.hs.ac.kr/comm/login/user/loginProc.do" method="POST">\r\n\t<input type="hidden" id="access_token" name="access_token" value="TOK"/>\r\n\t<input type="hidden" id="request_redirect_uri" name="request_redirect_uri" value=""/></form>' };
+      }
+      assert.strictEqual(path, '/ptfol/imng/icmpNsbjtPgm/findIcmpNsbjtPgmList.do');
+      assert.ok(o.disableRedirects);
+      assert.strictEqual(o.params.sort, '0002');
+      assert.strictEqual(o.params.operYySh, '0000');
+      const n = o.params['paginationInfo.currentPageNo'];
+      calls.push(`GET list ${n}`);
+      if (!loggedIn) return { status: 302, headers: { Location: '/comm/login/user/login.do' }, url: '', data: '' };
+      return { status: 200, headers: {}, url: '', data: pages[n] };
+    };
+    HttpClient.post = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      calls.push(`POST ${path}${o.disableRedirects ? ' noredir' : ''}`);
+      assert.ok(!/authoriza|token2/.test(path), '비밀번호 로그인 안 함');
+      assert.strictEqual(path, '/comm/login/user/loginProc.do');
+      assert.strictEqual(o.headers.Referer, 'https://sso2.hs.ac.kr/', 'Referer가 없으면 error_referer');
+      assert.ok(o.data.includes('access_token=TOK'));
+      loggedIn = true;
+      return { status: 303, headers: { Location: '/index.do' }, url: '', data: '' };
+    };
+    const got = await es.fetchOpenPrograms(NOW);
+    assert.deepStrictEqual(calls, ['GET list 1', 'GET checkSession', 'POST /comm/login/user/loginProc.do noredir', 'GET list 1', 'GET list 2', 'GET list 3']);
+    assert.deepStrictEqual(got.map(p => p.id), [...Array.from({ length: 10 }, (_, i) => `o${i}`), 'o10']);
+
+    // 세션이 있으면 바로 받음, 마감 전이 섞인 쪽(2)에서 이어서 3쪽까지 → 3쪽에서 멈춤
+    calls.length = 0;
+    await es.fetchOpenPrograms(NOW);
+    assert.deepStrictEqual(calls, ['GET list 1', 'GET list 2', 'GET list 3']);
+
+    // 중간 쪽에서 세션이 끊기면 일부만 돌려주지 않고 실패
+    const getAll = HttpClient.get;
+    HttpClient.get = async (o) => (o.params?.['paginationInfo.currentPageNo'] === '2' ? { status: 302, headers: {}, url: '', data: '' } : getAll(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /이룸/);
+    // 첫 쪽에 카드가 없으면(화면 구조 변경) 실패 → 저장된 값을 비우지 않음
+    HttpClient.get = async (o) => (o.url.includes('List.do') ? { status: 200, headers: {}, url: '', data: page([]) } : getAll(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /읽지 못했/);
+    HttpClient.get = getAll;
+
+    // SSO 세션이 없으면(토큰 없음) 실패 → 호출한 쪽이 이전 값 유지
+    loggedIn = false;
+    const getOk = HttpClient.get;
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<html>login</html>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // 세션이 없을 때 SSO 응답(12-13 실제): 빈 토큰으로 sso2 첫 화면에 보내는 폼 → 이룸에 아무것도 보내지 않고 실패
+    let posted = 0;
+    const postOk2 = HttpClient.post;
+    HttpClient.post = async (o) => { posted++; return postOk2(o); };
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form id="returnForm" action="https://sso2.hs.ac.kr" method="POST"><input type="hidden" id="access_token" name="access_token" value=""/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // 다른 곳으로 가는 폼의 토큰은 이룸에 넘기지 않음 (다른 서비스용 토큰)
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form action="https://ucheck.hs.ac.kr/sso/main/checkRefreshToken.jsp"><input type="hidden" name="access_token" value="OTHER"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form action="https://result.hs.ac.kr/comm/login/user/loginProc.do.evil.example/"><input type="hidden" name="access_token" value="OTHER"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // SSO가 리다이렉트로 답하면(로그인 화면) 따라가지 않고 실패
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 302, headers: { Location: 'https://sso2.hs.ac.kr/login.do' }, url: '', data: '<form action="https://result.hs.ac.kr/comm/login/user/loginProc.do"><input name="access_token" value="TOK"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    assert.strictEqual(posted, 0, '토큰을 이룸에 보내지 않음');
+    HttpClient.post = postOk2;
+    // 너무 큰 응답은 읽지 않음
+    loggedIn = true;
+    HttpClient.get = async (o) => (o.url.includes('List.do') ? { status: 200, headers: {}, url: '', data: page(open10) + ' '.repeat(2_000_001) } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /너무 커서/);
+    loggedIn = false;
+    // 로그인했는데도 목록이 로그인 화면이면 실패
+    HttpClient.get = getOk;
+    HttpClient.post = async () => ({ status: 303, headers: {}, url: '', data: '' });
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /이룸/);
+  } finally {
+    HttpClient.get = origGet;
+    HttpClient.post = origPost;
+  }
+  console.log('  -> Test 62 e-Room non-subject programs PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (61/61)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (62/62)');
 console.log('======================================================\n');
 
 

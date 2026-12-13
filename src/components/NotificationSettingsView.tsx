@@ -130,6 +130,14 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
             disabled={!pushOn}
           />
         ))}
+        {/* 이룸 교내비교과(9c): 마감은 위 '비교과' 카테고리, 새로 올라온 것은 따로 (기본 꺼짐) */}
+        <ToggleRow
+          title="새 비교과 프로그램"
+          description="이룸에 내가 신청할 수 있는 프로그램이 새로 올라오면"
+          checked={!!config.nonsubjectNewAlert}
+          onChange={v => onUpdate({ nonsubjectNewAlert: v })}
+          disabled={!pushOn}
+        />
       </div>
 
       {/* 학교 새 글 출처: 묶음별. 기본 5개는 늘 받고 알림만 켬, 나머지는 켜면 받아서 소식 > 학교에 보이고 알림도 옴 (기본 모두 꺼짐, 내 학과만 자동으로 켬) */}

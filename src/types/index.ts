@@ -110,6 +110,7 @@ export interface UserConfig {
   schoolDeptAuto?: string; // 학적으로 찾아 자동으로 켠 학과 게시판 id (쉼표로). 학생이 끈 뒤 다시 켜지 않게 (deptSourcesToEnable)
   scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
   scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
+  nonsubjectNewAlert?: boolean; // 이룸 교내비교과에 내가 신청할 수 있는 새 프로그램이 올라오면 알림 (기본 꺼짐, 앱이 학사 새로고침할 때만 확인)
 }
 
 export interface GradeSubject {
@@ -340,6 +341,28 @@ export interface AcademicData {
   majorRequests?: MajorRequest[];
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
   classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지
+  nonsubject?: NonsubjectData; // 이룸 교내비교과 (신청 마감 전인 것). 조회에 실패하면 이전 값 유지
+}
+
+/** 이룸(result.hs.ac.kr) 교내비교과 프로그램 하나 (9c). 목록 카드에서 읽은 값 */
+export interface NonsubjectProgram {
+  id: string; // encSddpbSeq (암호화된 항목 번호, 상세 주소에 씀)
+  title: string;
+  org: string; // 주관 부서 (분류 목록의 첫 칸)
+  kinds: string[]; // 분류 나머지 칸 (프로그램 종류·역량 영역)
+  applyStart: string; // "YYYY-MM-DD HH:MM"
+  applyEnd: string;
+  eduStart: string; // 교육기간, 없으면 ''
+  eduEnd: string;
+  target: string; // 신청대상 원문 ("한신대학교", "학부", "철학 철학과 인문융합대학" …)
+  mileage: number | null;
+  applicants: number | null;
+  capacity: number | null; // 모집정원 (0·없음 = 제한 없음일 수 있음)
+}
+
+export interface NonsubjectData {
+  fetchedAt: number;
+  programs: NonsubjectProgram[];
 }
 
 /** 전자출결 한 칸의 출결. 코드표 01: 1출석 2지각 3조퇴 4결석 5휴강 8공결. null = 아직 안 함(앞으로 할 수업) */
@@ -429,5 +452,6 @@ export interface AppStateData {
   academicData?: AcademicData;
   homepage?: HomepageData; // 홈페이지 학사일정·게시판 공지 (로그인 불필요)
   notifiedPeriodIds?: string[]; // 열림 알림을 보낸(또는 처음 연결 때 이미 열려 있던) 신청 기간 id
+  seenProgramIds?: string[]; // 새 비교과 알림을 판단하려고 본 이룸 프로그램 id (처음 받을 때는 기록만)
 }
 

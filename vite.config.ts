@@ -98,8 +98,8 @@ function lmsDevProxyPlugin(): Plugin {
             const ALLOWED_HOSTS = ['sso2.hs.ac.kr', 'lms.hs.ac.kr', 'sso.hs.ac.kr', 'hsctis.hs.ac.kr', 'www.hs.ac.kr',
               // 학교 새 글 출처 (data/schoolSources.ts)
               'hslib.hs.ac.kr', 'swuniv.hs.ac.kr', 'job.hs.ac.kr', 'him.hs.ac.kr',
-              // 전자출결 (services/ucheckAuth.ts)
-              'ucheck.hs.ac.kr'];
+              // 전자출결 (services/ucheckAuth.ts), 이룸 교내비교과 (services/eroomAuth.ts)
+              'ucheck.hs.ac.kr', 'result.hs.ac.kr'];
             if (!ALLOWED_HOSTS.includes(targetUrl.hostname) || targetUrl.protocol !== 'https:') {
               res.statusCode = 403;
               res.setHeader('Content-Type', 'application/json');
@@ -151,7 +151,7 @@ function lmsDevProxyPlugin(): Plugin {
               method: method || 'GET',
               headers: reqHeaders,
               // 전자출결은 세션을 연 뒤 http로 보내므로 따라가지 않음 (앱의 disableRedirects와 같게)
-              ...(targetUrl.hostname === 'ucheck.hs.ac.kr' ? { redirect: 'manual' as const } : {}),
+              ...(['ucheck.hs.ac.kr', 'result.hs.ac.kr'].includes(targetUrl.hostname) ? { redirect: 'manual' as const } : {}),
             };
 
             if (data && method !== 'GET') {
