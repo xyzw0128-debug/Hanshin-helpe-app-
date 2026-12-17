@@ -1,0 +1,127 @@
+// LMS 동기화 결과를 SQLite 원격 캐시에 함께 쓰기 (2단계 그림자 쓰기, docs/db-redesign.md 5절)
+// 화면은 아직 AppStateData(hs_lms_state)를 읽는다. 여기서는 best-effort로 기록만 하고 호출하는 쪽은 기다리지 않는다.
+// 이 폴더는 사용자 상태(db/repos/userState)를 import할 수 없다 (tests/check_import_boundaries.mjs). rc_*·sync_state만 쓴다.
+import type { AssignmentItem, Course, LectureItem, MaterialItem, NoticeItem } from '../types';
+import { getLocalDb } from '../db';
+import { accountScopeFor, GUEST_SCOPE, normalizeUserId, type AccountScope, type LocalDbClient } from '../db/types';
+import { recordSyncFailure, runSync, SyncAbortedError, waitForPendingSyncs } from '../db/cacheTx';
+import { LMS_SCOPES, LMS_SOURCES, writeCourseNotices, writeCourses, writeLmsTodo, writeMaterials, writeNoticeDetails } from '../db/repos/remoteCache';
+
+export interface ShadowDeps {
+  /** 테스트에서 nodeDriver를 넘긴다. 없으면 getLocalDb() */
+  db?: LocalDbClient;
+  /** batch 직전에 확인: false면 기록하지 않음 (동기화 도중 로그아웃·계정 전환) */
+  isCurrent?: () => boolean;
+  now?: () => number;
+}
+
+export interface LmsShadowInput {
+  courses: Course[];
+  coursesOk: boolean;
+  /** 포털 공지(scope 'portal'). 받은 목록에 캐시된 본문을 합친 값 */
+  portalNotices: NoticeItem[];
+  portalOk: boolean;
+  /** 할 일 목록에서 온 과제·퀴즈·강의·과목 공지·자료실 */
+  assignments: AssignmentItem[];
+  lectures: LectureItem[];
+  todoNotices: NoticeItem[];
+  materials: MaterialItem[];
+  todoOk: boolean;
+}
+
+export interface LmsShadowResult {
+  written: string[];
+  failed: string[];
+  skipped?: 'guest' | 'not_current';
+}
+
+/**
+ * 지금 파일을 지우는 중인 계정(정규화 아이디). 그동안 끝나는 그림자 쓰기는 기록하지 않는다.
+ * 삭제가 끝난 뒤 늦게 도착한 쓰기는 호출하는 쪽의 isCurrent(로그인 상태 확인)가 막는다.
+ */
+const deleting = new Set<string>();
+
+function allowed(userId: string, deps: ShadowDeps): boolean {
+  return !deleting.has(normalizeUserId(userId)) && (deps.isCurrent ? deps.isCurrent() : true);
+}
+
+async function resolveAccount(userId: string | null | undefined): Promise<AccountScope> {
+  return accountScopeFor(userId);
+}
+
+/**
+ * 출처별로 따로 기록한다. 실패한 출처는 sync_state에 실패만 남기고 이전 rc_* 행을 그대로 둔다.
+ * 게스트(로그인 안 함)는 건너뛴다: LMS는 개인 데이터.
+ */
+export async function shadowWriteLmsSync(userId: string | null | undefined, input: LmsShadowInput, deps: ShadowDeps = {}): Promise<LmsShadowResult> {
+  const account = await resolveAccount(userId);
+  if (account === GUEST_SCOPE) return { written: [], failed: [], skipped: 'guest' };
+  if (!allowed(userId!, deps)) return { written: [], failed: [], skipped: 'not_current' };
+  const db = deps.db ?? getLocalDb();
+  const opts = { now: deps.now, shouldCommit: () => allowed(userId!, deps) };
+  const written: string[] = [];
+  const failed: string[] = [];
+
+  const one = async (source: string, ok: boolean, write: Parameters<typeof runSync>[3]) => {
+    if (!ok) {
+      failed.push(source);
+      await recordSyncFailure(db, account, source, 'fetch_failed', (deps.now ?? Date.now)());
+      return;
+    }
+    await runSync(db, account, source, write, opts);
+    written.push(source);
+  };
+
+  // 세 출처는 서로 다른 행을 쓰므로 하나가 실패해도 나머지는 기록한다
+  const results = await Promise.allSettled([
+    one(LMS_SOURCES.courses, input.coursesOk, tx => writeCourses(tx, input.courses)),
+    one(LMS_SOURCES.portal, input.portalOk, tx => writeCourseNotices(tx, input.portalNotices, LMS_SCOPES.portal)),
+    one(LMS_SOURCES.todo, input.todoOk, tx => {
+      writeLmsTodo(tx, input.assignments, input.lectures);
+      writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
+      writeMaterials(tx, input.materials);
+    }),
+  ]);
+  const errors = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map(r => r.reason);
+  const real = errors.filter(e => !(e instanceof SyncAbortedError));
+  if (real.length) throw real[0];
+  return errors.length ? { written, failed, skipped: 'not_current' } : { written, failed };
+}
+
+/** 공지 본문을 받았거나(상세 열기) 기기 안 요약을 마쳤을 때. 목록에 있는 공지만 갱신 */
+export async function shadowWriteNoticeDetails(userId: string | null | undefined, notices: NoticeItem[], deps: ShadowDeps = {}): Promise<boolean> {
+  if (!notices.length) return false;
+  const account = await resolveAccount(userId);
+  if (account === GUEST_SCOPE || !allowed(userId!, deps)) return false;
+  const db = deps.db ?? getLocalDb();
+  try {
+    await runSync(db, account, LMS_SOURCES.noticeDetail, tx => writeNoticeDetails(tx, notices), {
+      now: deps.now,
+      shouldCommit: () => allowed(userId!, deps),
+    });
+  } catch (e) {
+    if (e instanceof SyncAbortedError) return false;
+    throw e;
+  }
+  return true;
+}
+
+/**
+ * 로그아웃: 그 계정 DB 파일을 지운다. 진행 중인 그림자 쓰기를 먼저 막고 기다린 뒤 지운다
+ * (늦게 끝난 동기화가 파일을 다시 만들지 않게). 아이디가 비었으면 아무것도 안 함. 게스트 파일은 남긴다.
+ */
+export async function shadowDeleteAccountOnLogout(userId: string | null | undefined, deps: Pick<ShadowDeps, 'db'> = {}): Promise<boolean> {
+  const norm = userId ? normalizeUserId(userId) : '';
+  if (!norm) return false;
+  deleting.add(norm);
+  try {
+    const account = await resolveAccount(userId);
+    if (account === GUEST_SCOPE) return false;
+    await waitForPendingSyncs(account);
+    const db = deps.db ?? getLocalDb();
+    const { deleted } = await db.deleteAccount(account);
+    return deleted;
+  } finally {
+    deleting.delete(norm);
+  }
+}

@@ -51,6 +51,7 @@ import {
 import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
+import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
 
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { TodayView, HomeHeader } from './components/TodayView';
@@ -450,6 +451,14 @@ export const App: React.FC = () => {
       stateRef.current = next;
       setState(next);
       await saveAppState(next);
+      // SQLite 원격 캐시에도 본문·첨부 (그림자 쓰기, 기다리지 않음)
+      const uid = configRef.current?.userId;
+      const updatedNotice = next.notices.find(x => x.id === n.id);
+      if (uid && updatedNotice) {
+        shadowWriteNoticeDetails(uid, [updatedNotice], { isCurrent: () => configRef.current?.userId === uid && !!configRef.current?.userPw }).catch(e =>
+          debugLog('db', '공지 본문 그림자 쓰기 실패', { error: e?.name || 'error' })
+        );
+      }
       if (!gone) setSelectedNotice(cur => (cur?.id === n.id ? { ...cur, ...add } : cur));
     })()
       .catch(e => console.warn('Notice body load failed', e))
@@ -485,7 +494,7 @@ export const App: React.FC = () => {
       await initDebugLog();
       // 설정과 상태를 병렬 로드 (네이티브 브리지 오버헤드 단축)
       const [loadedCfg, st] = await Promise.all([loadConfig(), loadAppState()]);
-      // 배포 앱에서 숨긴 기능(Gemini·디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
+      // 배포 앱에서 숨긴 기능(디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
       const cfg = applyReleasePolicy(loadedCfg);
       setConfig(cfg);
       debugLog('app', '앱 시작', {
@@ -989,6 +998,11 @@ export const App: React.FC = () => {
     if (!config) return;
     // 아이디 저장(또는 아이디 저장을 포함하는 자동 로그인)이 켜져 있으면 다음 로그인 화면에 아이디를 남긴다
     const keepId = config.rememberId !== false || config.autoLogin !== false;
+    // 이 계정의 SQLite 파일을 지운다 (아이디를 비우기 전에 원래 아이디로). 진행 중인 그림자 쓰기를 기다린 뒤 지우며 화면은 기다리지 않음
+    const logoutUserId = config.userId;
+    if (logoutUserId) {
+      shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }));
+    }
     const emptyCfg: UserConfig = {
       ...config,
       userId: keepId ? config.userId : '',
@@ -1387,7 +1401,7 @@ export const App: React.FC = () => {
           initialRememberId={config.rememberId !== false}
           notice={loginNotice}
           onBrowseNews={() => openGuestNews()}
-          onLogin={async (id, pw, geminiKey, options) => {
+          onLogin={async (id, pw, options) => {
             // 1. LMS 서버에 먼저 실제 로그인을 시도하여 검증 (실패 시 에러 발생 -> OnboardingView 에러 표시)
             await LmsAuthService.login(id, pw, true);
 
@@ -1408,7 +1422,6 @@ export const App: React.FC = () => {
               ...config,
               userId: id,
               userPw: pw,
-              geminiApiKey: geminiKey,
               rememberId: options?.rememberId ?? true,
               autoLogin: options?.autoLogin ?? true,
             });

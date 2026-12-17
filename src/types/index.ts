@@ -89,7 +89,6 @@ export interface StudentProfile {
 export interface UserConfig {
   userId: string;
   userPw: string;
-  geminiApiKey: string;
   discordWebhookUrl: string;
   pushNotificationsEnabled: boolean;
   ddayReminderEnabled: boolean;
@@ -97,7 +96,6 @@ export interface UserConfig {
   syncIntervalMinutes: number;
   autoLogin: boolean;
   rememberId?: boolean;
-  useGeminiSummary?: boolean;
   backgroundSyncEnabled?: boolean;
   newAssignmentAlert?: boolean; // 새 과제·퀴즈 알림
   newNoticeAlert?: boolean; // 새 공지 알림

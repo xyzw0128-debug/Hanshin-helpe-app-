@@ -2439,7 +2439,8 @@ console.log('\nTest 40: Seen-key cap & credentials error detection...');
 }
 
 // -------------------------------------------------------------
-// Test 41: 배포 앱 전용 정리 (Gemini·디스코드 끔, PC 보호·자동 로그인 고정) + 문제 신고용 로그 기본 꺼짐
+// Test 41: 배포 앱 전용 정리 (디스코드 끔, PC 보호·자동 로그인 고정) + 문제 신고용 로그 기본 꺼짐
+//   + 예전 기기에 남은 Gemini 설정(geminiApiKey·useGeminiSummary·sec_gemini_api_key)은 무시하고 지움
 // -------------------------------------------------------------
 console.log('\nTest 41: Release build policy & report log...');
 {
@@ -2449,17 +2450,33 @@ console.log('\nTest 41: Release build policy & report log...');
 
   assert.strictEqual(isReleaseBuild(), true);
   const cfg = applyReleasePolicy({
-    userId: 'u', userPw: 'p', geminiApiKey: 'KEY', useGeminiSummary: true, discordWebhookUrl: 'https://discord.com/api/webhooks/x',
+    userId: 'u', userPw: 'p', discordWebhookUrl: 'https://discord.com/api/webhooks/x',
     protectPcSession: false, autoLogin: false, rememberId: false, syncIntervalMinutes: 30,
   });
-  assert.strictEqual(cfg.geminiApiKey, '', 'Gemini 키 무시');
-  assert.strictEqual(cfg.useGeminiSummary, false);
   assert.strictEqual(cfg.discordWebhookUrl, '', '디스코드 전송 안 함');
   assert.strictEqual(cfg.protectPcSession, true, 'PC 로그인 보호 항상 켬');
   assert.strictEqual(cfg.autoLogin, true);
   assert.strictEqual(cfg.rememberId, true);
   assert.strictEqual(cfg.userId, 'u');
   assert.strictEqual(cfg.syncIntervalMinutes, 30, '나머지 설정은 그대로');
+
+  // Gemini 제거 하위 호환: 예전 설정 JSON·보안 저장소 키가 남아 있어도 오류 없이 무시하고 정리
+  {
+    const { Preferences } = await import('@capacitor/preferences');
+    const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
+    const { loadConfig, DEFAULT_CONFIG } = await import('../src/services/storage.ts');
+    assert.ok(!('geminiApiKey' in DEFAULT_CONFIG) && !('useGeminiSummary' in DEFAULT_CONFIG), '기본 설정에 Gemini 필드 없음');
+    await SecureStorage.set('sec_gemini_api_key', 'OLD-KEY');
+    await Preferences.set({ key: 'hs_lms_config', value: JSON.stringify({ userId: 'legacy', geminiApiKey: 'OLD-PLAIN', useGeminiSummary: true, syncIntervalMinutes: 60 }) });
+    const legacy = await loadConfig();
+    assert.strictEqual(legacy.userId, 'legacy');
+    assert.strictEqual(legacy.syncIntervalMinutes, 60, '나머지 설정은 그대로');
+    assert.ok(!('geminiApiKey' in legacy) && !('useGeminiSummary' in legacy), '불러온 설정에 Gemini 필드가 남지 않음');
+    const resaved = JSON.parse((await Preferences.get({ key: 'hs_lms_config' })).value);
+    assert.ok(!('geminiApiKey' in resaved) && !('useGeminiSummary' in resaved), '저장된 설정 JSON에서도 지움');
+    assert.strictEqual(await SecureStorage.get('sec_gemini_api_key'), null, '예전 Gemini 키를 보안 저장소에서 지움');
+    await Preferences.remove({ key: 'hs_lms_config' });
+  }
 
   // 문제 신고용 로그: 기본 꺼짐 → 켜면 기록, 끄면 다시 기록 안 함
   assert.strictEqual(dbg.isDebugLogEnabled(), false, '배포 앱은 기본으로 로그를 남기지 않음');

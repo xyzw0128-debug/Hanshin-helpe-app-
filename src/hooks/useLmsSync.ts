@@ -3,7 +3,6 @@ import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Cour
 import { saveAppState } from '../services/storage';
 import { LmsAuthService, isCredentialsError } from '../services/lmsAuth';
 import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../services/lmsScraper';
-import { summarizeNoticeWithGemini } from '../services/gemini';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
 import { parseNoticeDate } from '../utils/date';
 import {
@@ -17,12 +16,14 @@ import { buildReminderItems } from '../utils/lmsItems';
 import { buildScheduleAlertReminders } from '../utils/schedule';
 import { schedulePrograms } from '../utils/nonsubject';
 import { noticeReason } from '../utils/noticeReason';
+import { noticeSummaryLines } from '../utils/noticeSummary';
 import { syncHomepage } from '../services/homepageScraper';
 import { followedSources, sourceName } from '../data/schoolSources';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { debugLog } from '../services/debugLog';
 import { canRelogin, SyncPausedError } from '../services/sessionGuard';
+import { shadowWriteLmsSync, shadowWriteNoticeDetails } from '../sync/lmsShadow';
 
 /** 저장해 두는 "이미 본 항목" ID 상한. 현재 목록에 있는 항목은 항상 남기고 오래된 것부터 정리 */
 const MAX_SEEN_KEYS = 3000;
@@ -183,6 +184,8 @@ export function useLmsSync(
       let courses: Course[];
       let portalNotices: NoticeItem[];
       let todoData: TodoListResult | null;
+      // 포털 공지 조회 실패 여부 (화면 동작은 그대로 빈 목록, DB 그림자 쓰기는 이전 행을 지우지 않으려고 구분)
+      let portalFailed = false;
 
       // 세션 만료는 재인증 분기로 넘기고, 그 외 할일 조회 실패는 null(이전 데이터 유지)로 처리
       const fetchTodo = () =>
@@ -197,6 +200,7 @@ export function useLmsSync(
           LmsScraperService.getCourses(),
           LmsScraperService.getPortalNotices().catch(e => {
             console.warn('Failed to fetch portal notices', e);
+            portalFailed = true;
             return [] as NoticeItem[];
           }),
           fetchTodo(),
@@ -208,10 +212,12 @@ export function useLmsSync(
           LmsAuthService.invalidateSession();
           if (!(await canRelogin(reloginGuard))) throw new SyncPausedError();
           await LmsAuthService.login(activeCfg.userId, activeCfg.userPw, true);
+          portalFailed = false;
           [courses, portalNotices, todoData] = await Promise.all([
             LmsScraperService.getCourses(),
             LmsScraperService.getPortalNotices().catch(e => {
               console.warn('Failed to fetch portal notices retry', e);
+              portalFailed = true;
               return [] as NoticeItem[];
             }),
             fetchTodo(),
@@ -525,6 +531,29 @@ export function useLmsSync(
         notified: hasHistory,
       });
 
+      // SQLite 원격 캐시 그림자 쓰기 (2단계). 화면은 아직 AppStateData를 읽으므로 기다리지 않고 실패해도 무시
+      // 출처별로 따로: 조회에 실패한 출처는 DB의 이전 행을 지우지 않고 실패만 기록
+      const syncUserId = activeCfg.userId;
+      const isCurrentAccount = () => configRef.current?.userId === syncUserId && !!configRef.current?.userPw;
+      const portalIdSet = new Set(portalNotices.map(n => n.id));
+      shadowWriteLmsSync(
+        syncUserId,
+        {
+          courses,
+          coursesOk: true,
+          portalNotices: portalNotices.map(n => noticeMap.get(n.id) || n),
+          portalOk: !portalFailed,
+          assignments: allAssignments,
+          lectures: allLectures,
+          todoNotices: todo.notices.filter(n => !portalIdSet.has(n.id)).map(n => noticeMap.get(n.id) || n),
+          materials: allMaterials,
+          todoOk: !todoFailed,
+        },
+        { isCurrent: isCurrentAccount }
+      )
+        .then(r => debugLog('db', 'LMS 그림자 쓰기', r))
+        .catch(e => debugLog('db', 'LMS 그림자 쓰기 실패', { error: e?.name || 'error' }));
+
       // 워커와 알림 이력 공유 + 세션 쿠키 사본 갱신 + 마감 예약 알림 갱신 (UI 차단 없음)
       markBackgroundItemsSeen([
         ...allAssignments.map(a => a.id),
@@ -542,8 +571,7 @@ export function useLmsSync(
         .then(() => !silent && options?.schoolView && showToast('학교 공지·일정 새로고침 완료!'))
         .catch(e => console.warn('Homepage sync failed', e));
 
-      // 4. 백그라운드 비동기 AI 공지 요약 (UI 차단 없음)
-      const apiKeyToUse = activeCfg.useGeminiSummary !== false ? activeCfg.geminiApiKey : '';
+      // 4. 백그라운드로 최근 공지 본문을 받아 기기 안에서 3줄 요약·긴급 판정 (UI 차단 없음, 외부 전송 없음)
       const taskId = ++backgroundSummaryTaskRef.current;
 
       const unsummarizedNotices = allNotices.filter(
@@ -584,30 +612,9 @@ export function useLmsSync(
               if (detail.body) updated.fullBody = detail.body;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
 
-              if (apiKeyToUse) {
-                const summary = await summarizeNoticeWithGemini(
-                  apiKeyToUse,
-                  updated.title || n.title,
-                  updated.fullBody || n.fullBody,
-                  updated.attachments || n.attachments
-                );
-                updated.isUrgent = n.isUrgent || summary.isUrgent || isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
-                updated.summaryLines = summary.summaryLines;
-              } else {
-                if (!updated.isUrgent) {
-                  updated.isUrgent = isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
-                }
-                if ((updated.fullBody || n.fullBody) && (updated.fullBody || n.fullBody) !== (updated.title || n.title)) {
-                  const body = updated.fullBody || n.fullBody || '';
-                  const lines = body
-                    .split(/[\n\r]+/)
-                    .map(l => l.trim())
-                    .filter(l => l.length > 5 && !l.startsWith('http'));
-                  if (lines.length > 0) {
-                    updated.summaryLines = lines.slice(0, 3);
-                  }
-                }
-              }
+              updated.isUrgent = Boolean(n.isUrgent) || isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
+              const localSummary = noticeSummaryLines(updated.title || n.title, updated.fullBody || n.fullBody);
+              if (localSummary) updated.summaryLines = localSummary;
 
               // 원본 객체를 변이하지 않고 새 객체로 대체
               const idx = unsummarizedNotices.indexOf(n);
@@ -631,6 +638,11 @@ export function useLmsSync(
             stateRef.current = latestState;
             setState(latestState);
             await saveAppState(latestState);
+            // 요약을 마친 공지만 DB에도 (목록에 있는 공지만 갱신, UI 비차단)
+            const done = finalNotices.filter(x => unsummarizedNotices.some(u => u === x));
+            shadowWriteNoticeDetails(syncUserId, done, { isCurrent: isCurrentAccount }).catch(e =>
+              debugLog('db', '공지 상세 그림자 쓰기 실패', { error: e?.name || 'error' })
+            );
           }
         })();
       }
