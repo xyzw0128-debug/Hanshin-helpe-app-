@@ -51,6 +51,7 @@ import {
 import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
+import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
 
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { TodayView, HomeHeader } from './components/TodayView';
@@ -450,6 +451,14 @@ export const App: React.FC = () => {
       stateRef.current = next;
       setState(next);
       await saveAppState(next);
+      // SQLite 원격 캐시에도 본문·첨부 (그림자 쓰기, 기다리지 않음)
+      const uid = configRef.current?.userId;
+      const updatedNotice = next.notices.find(x => x.id === n.id);
+      if (uid && updatedNotice) {
+        shadowWriteNoticeDetails(uid, [updatedNotice], { isCurrent: () => configRef.current?.userId === uid && !!configRef.current?.userPw }).catch(e =>
+          debugLog('db', '공지 본문 그림자 쓰기 실패', { error: e?.name || 'error' })
+        );
+      }
       if (!gone) setSelectedNotice(cur => (cur?.id === n.id ? { ...cur, ...add } : cur));
     })()
       .catch(e => console.warn('Notice body load failed', e))
@@ -989,6 +998,11 @@ export const App: React.FC = () => {
     if (!config) return;
     // 아이디 저장(또는 아이디 저장을 포함하는 자동 로그인)이 켜져 있으면 다음 로그인 화면에 아이디를 남긴다
     const keepId = config.rememberId !== false || config.autoLogin !== false;
+    // 이 계정의 SQLite 파일을 지운다 (아이디를 비우기 전에 원래 아이디로). 진행 중인 그림자 쓰기를 기다린 뒤 지우며 화면은 기다리지 않음
+    const logoutUserId = config.userId;
+    if (logoutUserId) {
+      shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }));
+    }
     const emptyCfg: UserConfig = {
       ...config,
       userId: keepId ? config.userId : '',
