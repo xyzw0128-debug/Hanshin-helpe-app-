@@ -3,7 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { isReleaseBuild } from '../services/buildPolicy';
 
 interface OnboardingViewProps {
-  onLogin: (userId: string, userPw: string, geminiKey: string, options?: { rememberId: boolean; autoLogin: boolean }) => Promise<void>;
+  onLogin: (userId: string, userPw: string, options?: { rememberId: boolean; autoLogin: boolean }) => Promise<void>;
   isLoading: boolean;
   initialUserId?: string;
   initialRememberId?: boolean;
@@ -21,16 +21,13 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   notice,
   onBrowseNews,
 }) => {
-  // 배포 앱: Gemini 키 입력·로그인 옵션 숨김 (자동 로그인·아이디 저장은 항상 켜짐)
+  // 배포 앱: 로그인 옵션 숨김 (자동 로그인·아이디 저장은 항상 켜짐)
   const release = isReleaseBuild();
   const [userId, setUserId] = useState(initialUserId);
   const [userPw, setUserPw] = useState('');
   const [rememberId, setRememberId] = useState(initialRememberId);
   const [autoLogin, setAutoLogin] = useState(true);
-  const [geminiKey, setGeminiKey] = useState('');
-  const [showGeminiField, setShowGeminiField] = useState(false);
   const [showPw, setShowPw] = useState(false);
-  const [showKey, setShowKey] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -54,7 +51,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       await onLogin(
         trimmedId,
         userPw,
-        release ? '' : geminiKey.trim(),
         release ? { rememberId: true, autoLogin: true } : { rememberId: rememberId || autoLogin, autoLogin }
       );
     } catch (err: any) {
@@ -142,42 +138,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               />
               <span className="font-semibold text-label-s">자동 로그인 유지</span>
             </label>
-          </div>
-          )}
-
-          {!release && (
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowGeminiField(!showGeminiField)}
-              className="text-xs text-primary underline"
-            >
-              {showGeminiField ? '▲ Gemini API 키 입력 닫기' : '▼ Gemini API 키 입력 (선택: AI 3줄 요약용)'}
-            </button>
-            {showGeminiField && (
-              <div className="mt-2">
-                <div className="relative flex items-center">
-                  <input
-                    type={showKey ? 'text' : 'password'}
-                    placeholder="AI Studio API 키 입력 (비워두면 기본 요약 사용)"
-                    value={geminiKey}
-                    onChange={e => setGeminiKey(e.target.value)}
-                    disabled={isBusy}
-                    className="w-full bg-surface-container border border-outline-variant rounded-xl pl-3 pr-9 py-2 text-xs text-on-surface focus:outline-none disabled:opacity-50"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey(!showKey)}
-                    className="absolute right-2.5 text-on-surface-muted hover:text-zinc-600 dark:hover:text-zinc-300"
-                  >
-                    {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-                <p className="text-xs text-on-surface-muted mt-1.5 leading-normal">
-                  ※ AI 요약 시 공지사항 제목 및 본문만 Google Gemini 서버로 전달되며, 학번이나 비밀번호 등 개인 식별 정보는 절대 전송되지 않습니다.
-                </p>
-              </div>
-            )}
           </div>
           )}
 

@@ -55,6 +55,8 @@ dependencies {
     implementation "androidx.work:work-runtime:2.9.0"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    // android.jar의 org.json은 단위 테스트에서 동작하지 않는 껍데기라 실제 구현을 넣음 (FixtureParityTest의 expected.json 읽기)
+    testImplementation "org.json:json:20231013"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
@@ -76,4 +78,9 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// 공용 fixture(저장소 루트 tests/fixtures/)를 단위 테스트 입력으로 등록: 바뀌면 FixtureParityTest를 다시 실행
+tasks.withType(Test).configureEach {
+    inputs.dir("${rootDir}/../tests/fixtures").withPropertyName('sharedFixtures').withPathSensitivity(PathSensitivity.RELATIVE)
 }

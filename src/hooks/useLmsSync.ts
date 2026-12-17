@@ -3,7 +3,6 @@ import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Cour
 import { saveAppState } from '../services/storage';
 import { LmsAuthService, isCredentialsError } from '../services/lmsAuth';
 import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../services/lmsScraper';
-import { summarizeNoticeWithGemini } from '../services/gemini';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
 import { parseNoticeDate } from '../utils/date';
 import {
@@ -17,6 +16,7 @@ import { buildReminderItems } from '../utils/lmsItems';
 import { buildScheduleAlertReminders } from '../utils/schedule';
 import { schedulePrograms } from '../utils/nonsubject';
 import { noticeReason } from '../utils/noticeReason';
+import { noticeSummaryLines } from '../utils/noticeSummary';
 import { syncHomepage } from '../services/homepageScraper';
 import { followedSources, sourceName } from '../data/schoolSources';
 import { Capacitor } from '@capacitor/core';
@@ -542,8 +542,7 @@ export function useLmsSync(
         .then(() => !silent && options?.schoolView && showToast('학교 공지·일정 새로고침 완료!'))
         .catch(e => console.warn('Homepage sync failed', e));
 
-      // 4. 백그라운드 비동기 AI 공지 요약 (UI 차단 없음)
-      const apiKeyToUse = activeCfg.useGeminiSummary !== false ? activeCfg.geminiApiKey : '';
+      // 4. 백그라운드로 최근 공지 본문을 받아 기기 안에서 3줄 요약·긴급 판정 (UI 차단 없음, 외부 전송 없음)
       const taskId = ++backgroundSummaryTaskRef.current;
 
       const unsummarizedNotices = allNotices.filter(
@@ -584,30 +583,9 @@ export function useLmsSync(
               if (detail.body) updated.fullBody = detail.body;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
 
-              if (apiKeyToUse) {
-                const summary = await summarizeNoticeWithGemini(
-                  apiKeyToUse,
-                  updated.title || n.title,
-                  updated.fullBody || n.fullBody,
-                  updated.attachments || n.attachments
-                );
-                updated.isUrgent = n.isUrgent || summary.isUrgent || isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
-                updated.summaryLines = summary.summaryLines;
-              } else {
-                if (!updated.isUrgent) {
-                  updated.isUrgent = isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
-                }
-                if ((updated.fullBody || n.fullBody) && (updated.fullBody || n.fullBody) !== (updated.title || n.title)) {
-                  const body = updated.fullBody || n.fullBody || '';
-                  const lines = body
-                    .split(/[\n\r]+/)
-                    .map(l => l.trim())
-                    .filter(l => l.length > 5 && !l.startsWith('http'));
-                  if (lines.length > 0) {
-                    updated.summaryLines = lines.slice(0, 3);
-                  }
-                }
-              }
+              updated.isUrgent = Boolean(n.isUrgent) || isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
+              const localSummary = noticeSummaryLines(updated.title || n.title, updated.fullBody || n.fullBody);
+              if (localSummary) updated.summaryLines = localSummary;
 
               // 원본 객체를 변이하지 않고 새 객체로 대체
               const idx = unsummarizedNotices.indexOf(n);

@@ -70,7 +70,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [userId, setUserId] = useState(config.userId);
   const [userPw, setUserPw] = useState(config.userPw);
   const [accountBusy, setAccountBusy] = useState(false);
-  const [geminiKey, setGeminiKey] = useState(config.geminiApiKey);
   const [webhookUrl, setWebhookUrl] = useState(config.discordWebhookUrl);
   const [webhookResult, setWebhookResult] = useState<string | null>(null);
   const [isTestingWebhook, setIsTestingWebhook] = useState(false);
@@ -174,24 +173,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       <SectionTitle>연동</SectionTitle>
       <div className={sectionClass}>
-        <ToggleRow
-          title="Gemini AI 공지 요약"
-          description="공지 본문을 3줄로 요약 (공지 제목·본문이 Google Gemini로 전송됩니다)"
-          checked={config.useGeminiSummary !== false}
-          onChange={v => onUpdate({ useGeminiSummary: v })}
-        />
-        {config.useGeminiSummary !== false && (
-          <div className="px-4 py-3 flex gap-2">
-            <SecretInput value={geminiKey} onChange={setGeminiKey} placeholder="Gemini API 키 (비우면 기본 요약)" />
-            <button
-              disabled={geminiKey.trim() === (config.geminiApiKey || '')}
-              onClick={() => onUpdate({ geminiApiKey: geminiKey.trim() })}
-              className={smallButtonClass}
-            >
-              저장
-            </button>
-          </div>
-        )}
         <div className="px-4 py-3 space-y-2">
           <div className="text-sm font-semibold text-on-surface">디스코드 웹훅</div>
           <div className="flex gap-2">

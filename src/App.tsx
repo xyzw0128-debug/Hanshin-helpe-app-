@@ -485,7 +485,7 @@ export const App: React.FC = () => {
       await initDebugLog();
       // 설정과 상태를 병렬 로드 (네이티브 브리지 오버헤드 단축)
       const [loadedCfg, st] = await Promise.all([loadConfig(), loadAppState()]);
-      // 배포 앱에서 숨긴 기능(Gemini·디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
+      // 배포 앱에서 숨긴 기능(디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
       const cfg = applyReleasePolicy(loadedCfg);
       setConfig(cfg);
       debugLog('app', '앱 시작', {
@@ -1387,7 +1387,7 @@ export const App: React.FC = () => {
           initialRememberId={config.rememberId !== false}
           notice={loginNotice}
           onBrowseNews={() => openGuestNews()}
-          onLogin={async (id, pw, geminiKey, options) => {
+          onLogin={async (id, pw, options) => {
             // 1. LMS 서버에 먼저 실제 로그인을 시도하여 검증 (실패 시 에러 발생 -> OnboardingView 에러 표시)
             await LmsAuthService.login(id, pw, true);
 
@@ -1408,7 +1408,6 @@ export const App: React.FC = () => {
               ...config,
               userId: id,
               userPw: pw,
-              geminiApiKey: geminiKey,
               rememberId: options?.rememberId ?? true,
               autoLogin: options?.autoLogin ?? true,
             });
