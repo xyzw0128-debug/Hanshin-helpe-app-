@@ -1,6 +1,6 @@
 // SQLite 3.8.x 방언 검사기 (docs/db-redesign.md "SQL 방언 규칙").
-// 오래된 기기의 내장 SQLite에서 안 되는 문법이 src/db/** 의 .sql 또는 .ts(문자열 안 SQL)에 들어오면 실패한다.
-// 실행: node tests/check_sql_dialect.mjs [폴더…]   (기본 src/db). 네트워크 접속 없음.
+// 오래된 기기의 내장 SQLite에서 안 되는 문법이 src/**(.sql·.ts·.tsx) 또는 Java 문자열에 들어오면 실패한다.
+// 실행: node tests/check_sql_dialect.mjs [폴더…]   (기본 src, android/app/src/main/java/kr/ac/hs/lmsnotifier). 네트워크 접속 없음.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -100,15 +100,119 @@ export function extractTsStrings(code) {
   return parts;
 }
 
+function skipJavaWsAndComments(code, start) {
+  let i = start;
+  while (i < code.length) {
+    if (/\s/.test(code[i])) {
+      i++;
+    } else if (code[i] === '/' && code[i + 1] === '/') {
+      const nl = code.indexOf('\n', i);
+      i = nl < 0 ? code.length : nl + 1;
+    } else if (code[i] === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2);
+      i = end < 0 ? code.length : end + 2;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function decodeJavaEscape(ch) {
+  if (ch === 'n') return '\n';
+  if (ch === 'r') return '\r';
+  if (ch === 't') return '\t';
+  return ch ?? '';
+}
+
+/** Java 코드에서 문자열 리터럴("…" 및 + 로 이어진 여러 줄 문자열)만 꺼낸다 (주석·char 리터럴은 건너뜀) */
+export function extractJavaStrings(code) {
+  const parts = [];
+  const n = code.length;
+  let i = 0;
+  let cur = null;
+  const flush = () => {
+    if (cur !== null) {
+      parts.push(cur);
+      cur = null;
+    }
+  };
+  while (i < n) {
+    const c = code[i];
+    if (c === '/' && code[i + 1] === '/') {
+      flush();
+      const nl = code.indexOf('\n', i);
+      i = nl < 0 ? n : nl + 1;
+    } else if (c === '/' && code[i + 1] === '*') {
+      flush();
+      const end = code.indexOf('*/', i + 2);
+      i = end < 0 ? n : end + 2;
+    } else if (c === "'") {
+      flush();
+      i++;
+      while (i < n && code[i] !== "'") {
+        i += code[i] === '\\' ? 2 : 1;
+      }
+      i++;
+    } else if (code.startsWith('"""', i)) {
+      flush();
+      let j = i + 3;
+      let s = '';
+      while (j < n && !code.startsWith('"""', j)) {
+        if (code[j] === '\\') {
+          s += decodeJavaEscape(code[j + 1]);
+          j += 2;
+        } else {
+          s += code[j++];
+        }
+      }
+      parts.push(s);
+      i = j < n ? j + 3 : n;
+    } else if (c === '"') {
+      let j = i + 1;
+      let s = '';
+      while (j < n && code[j] !== '"') {
+        if (code[j] === '\\') {
+          s += decodeJavaEscape(code[j + 1]);
+          j += 2;
+        } else {
+          s += code[j++];
+        }
+      }
+      cur = cur === null ? s : cur + s;
+      i = j < n ? j + 1 : n;
+      const k = skipJavaWsAndComments(code, i);
+      if (code[k] === '+') {
+        const m = skipJavaWsAndComments(code, k + 1);
+        if (code[m] === '"' && !code.startsWith('"""', m)) {
+          i = m;
+          continue;
+        }
+      }
+      flush();
+    } else {
+      flush();
+      i++;
+    }
+  }
+  flush();
+  return parts;
+}
+
 const SQL_STMT_RE = /\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|WITH|PRAGMA)\b/i;
 
-/** 위반 목록 [{rule, hint, line, snippet}]. kind: 'sql' | 'ts' */
+/** 위반 목록 [{rule, hint, line, snippet}]. kind: 'sql' | 'ts' | 'java' */
 export function findSqlViolations(text, kind = 'sql') {
-  const chunks = kind === 'ts' ? extractTsStrings(text).map(stripSqlComments) : [stripSqlComments(text)];
+  const chunks =
+    kind === 'ts'
+      ? extractTsStrings(text).map(stripSqlComments)
+      : kind === 'java'
+        ? extractJavaStrings(text).map(stripSqlComments)
+        : [stripSqlComments(text)];
   const found = [];
   for (const chunk of chunks) {
-    // TS 문자열은 실제 SQL 문장으로 보이는 조각만 검사해 로그·에러 메시지의 '->', 'returning', 'format(' 오탐을 피한다
-    if (kind === 'ts' && !SQL_STMT_RE.test(chunk)) continue;
+    // TS·Java 문자열은 실제 SQL 문장으로 보이는 조각만 검사해 로그·에러 메시지의 '->', 'returning', 'format(' 오탐을 피한다
+    if (kind !== 'sql' && !SQL_STMT_RE.test(chunk)) continue;
     for (const [rule, re, hint] of SQL_RULES) {
       const m = chunk.match(re);
       if (m) {
@@ -125,7 +229,7 @@ function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
-    else if (/\.(sql|ts|tsx)$/.test(e.name) && !/\.d\.ts$/.test(e.name)) out.push(p);
+    else if (/\.(sql|ts|tsx|java)$/.test(e.name) && !/\.d\.ts$/.test(e.name)) out.push(p);
   }
   return out;
 }
@@ -135,14 +239,18 @@ export function checkDirs(dirs) {
   const problems = [];
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8');
-    for (const v of findSqlViolations(text, f.endsWith('.sql') ? 'sql' : 'ts')) problems.push({ file: f, ...v });
+    const kind = f.endsWith('.sql') ? 'sql' : f.endsWith('.java') ? 'java' : 'ts';
+    for (const v of findSqlViolations(text, kind)) problems.push({ file: f, ...v });
   }
   return { files, problems };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const dirs = process.argv.length > 2 ? process.argv.slice(2).map(d => path.resolve(d)) : [path.join(root, 'src/db')];
+  const dirs =
+    process.argv.length > 2
+      ? process.argv.slice(2).map(d => path.resolve(d))
+      : [path.join(root, 'src'), path.join(root, 'android/app/src/main/java/kr/ac/hs/lmsnotifier')];
   const { files, problems } = checkDirs(dirs);
   if (problems.length) {
     console.error('SQLite 3.8.x 금지 문법 발견:');

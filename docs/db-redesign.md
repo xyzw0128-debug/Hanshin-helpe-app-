@@ -13,9 +13,9 @@
 | # | 결정 | 내용 |
 | --- | --- | --- |
 | D1 | `minSdkVersion` 22 → 26 | Android 8.0 이상. 0단계에서 반영 |
-| D2 | 계정 격리 = 계정별 DB 파일 | `hs_app_<sessionTag>.db`, 로그아웃·게스트는 `hs_app_guest.db`. 1단계 |
+| D2 | 계정 격리 = 계정별 DB 파일 | `hs_app_<accountTag>.db`(계정 아이디 SHA-256 앞 8자리), 로그아웃·게스트는 `hs_app_guest.db`. 1단계 (1.3) |
 | — | Gemini AI 완전 제외 | 외부 AI 호출·키·설정·UI를 없앤다(0단계에서 제거). DB에도 AI 요약용 `derived` 계층을 두지 않는다. 공지 3줄 요약·긴급 판정은 기기 안 규칙(`utils/noticeSummary.ts`, `isEmergencyNotice`)만 쓴다 |
-| — | 비-K2Web 7개 출처 백그라운드 유지 여부 | 7단계에서 사용자가 결정. 그 전에는 `SchoolNoticeParser`·`SchoolNoticeChecker` 동작을 바꾸지 않는다 |
+| — | 비-K2Web 7개 출처 백그라운드 유지 여부 | **확정**: `도서관(서울)`(`lib/academic`)만 백그라운드 확인에서 뺀다. 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 백그라운드에서 계속 확인한다. 적용은 7단계, 그 전에는 `SchoolNoticeParser`·`SchoolNoticeChecker` 동작을 바꾸지 않는다 |
 | — | 백업 차단 | `allowBackup="false"` + `dataExtractionRules`로 Android 12+ 클라우드 백업·기기 간 이전에서 모든 영역(root·file·database·sharedpref, device_* 포함)을 뺀다. DB에는 학적·성적이 들어가므로 다른 기기로 옮기지 않는다 |
 
 ## 1. 전체 구조
@@ -30,44 +30,51 @@ db/          LocalDb 브리지, 마이그레이션, repos/remoteCache, repos/use
 features/**  useLive로 읽기, 사용자 행동은 repos/userState로 쓰기 (sources 직접 import 금지)
 ```
 
-### 1.1 LocalDb: 네이티브 플러그인, 메서드 3개
+### 1.1 LocalDb: 네이티브 플러그인, 메서드 4개
 
 Java `LocalDbPlugin`(android.database.sqlite, 기기 내장 SQLite)은 SQL을 해석하지 않고 실행만 한다. 로직은 모두 TS 쪽에 둔다.
 
 | 메서드 | 입력 | 출력 | 규칙 |
 | --- | --- | --- | --- |
 | `query` | `{ sql, params }` | `{ rows: object[] }` | 읽기 전용. `SELECT`·`WITH`·`PRAGMA` 읽기만 허용, 그 밖은 거부 |
-| `batch` | `{ statements: { sql, params }[] }` | `{ changes: number, seq: number }` | 트랜잭션 하나로 실행해 모두 성공하거나 모두 취소. 쓰기는 이 메서드로만 |
-| `changes` | `{ since: number }` | `{ seq: number, tables: string[] }` | `since` 이후 바뀐 테이블 이름. `batch`가 끝날 때 플러그인이 같은 내용으로 `localDbChange` 이벤트도 보낸다 |
+| `batch` | `{ statements: { sql, params }[] }` | `{ changes: number, seq: number, tables: string[] }` | 트랜잭션 하나로 실행해 모두 성공하거나 모두 취소. 쓰기는 이 메서드로만. 항목 하나에 문장 하나, 첫 낱말은 `INSERT`·`UPDATE`·`DELETE`·`REPLACE`·`CREATE`·`DROP`·`ALTER`만(`SELECT`·`PRAGMA`·`BEGIN`/`COMMIT`·`ATTACH`·`WITH` 거부). `changes`는 DML 문장의 변경 행 수 합 |
+| `changes` | `{ since: number }` | `{ seq: number, tables: string[] }` | `since` 이후 바뀐 테이블 이름. `batch`가 끝날 때 플러그인이 같은 내용으로 `localDbChange` 이벤트(`{seq, tables, account}`)도 보낸다. `seq`는 프로세스 메모리 값이라 `since`가 현재보다 크거나(재시작) 기록(최근 256개)보다 오래되면 `['*']` |
+| `deleteAccount` | `{ account }` | `{ deleted: boolean }` | 그 계정 파일(`.db`·`-wal`·`-shm`·`-journal`)을 닫고 지운다. 게스트는 지우지 않는다. 끝나면 `tables: ['*']` 변경 |
 
-- 열 DB 파일은 플러그인 내부 상태로 둔다(`open`은 따로 두지 않고 첫 `query`·`batch`의 `account` 인자로 고른다). 파일을 바꿀 때는 진행 중인 `batch`가 끝나야 바뀐다.
+- 모든 메서드는 `account`(`'guest'` 또는 계정 아이디 SHA-256 64자리)로 파일을 고른다. 아이디 원문은 플러그인으로 넘기지 않는다. `LocalDbHelper`는 프로세스 싱글턴이고 메서드가 모두 `synchronized`라 진행 중인 `batch`가 끝나야 다른 호출이 실행된다. 열린 파일은 계정별로 유지한다(앱과 워커가 같은 프로세스에서 같은 helper 사용).
 - 바뀐 테이블은 플러그인이 `batch`의 문장 앞부분(`INSERT INTO x`, `UPDATE x`, `DELETE FROM x`)에서 뽑는다. 뽑지 못한 문장이 있으면 `tables: ['*']`(전체 무효화)로 보낸다.
 - 큰 숫자(ms 시각)는 Java에서 `long`으로 읽는다(`call.getData().optLong`, `.claude/rules/android.md`).
-- 웹 개발 서버(`npm run dev`)와 Node 테스트에서는 같은 3메서드 인터페이스를 다른 엔진으로 구현한다. Node 테스트는 내장 `node:sqlite`, 브라우저 개발용은 1단계에서 정한다(후보: dev 전용 sql.js). 두 엔진 모두 최신 SQLite라서 기기에서 안 되는 문법도 실행된다. 그래서 아래 방언 검사기를 반드시 통과해야 한다.
+- 웹 개발 서버(`npm run dev`)와 Node 테스트에서는 같은 인터페이스를 다른 엔진으로 구현한다. Node 테스트는 내장 `node:sqlite`(`src/db/nodeDriver.ts`). **브라우저 개발용(1단계 결정)**: sql.js 같은 WASM을 번들에 넣지 않고, 개발 서버 미들웨어 `/api/localdb`(`vite.config.ts`의 `localDbDevPlugin`, `apply: 'serve'`)가 같은 `nodeDriver`로 실행한다. 브라우저 쪽은 `src/db/webDriver.ts`(fetch만). DB 파일은 저장소 루트 `.localdb/`(git 제외). `src/db/index.ts`는 `nodeDriver`를 import하지 않으므로 `dist/`에 SQLite 엔진이 들어가지 않고, 개발 서버가 없는 웹(정적 배포·`vite preview`)에서는 호출이 실패한다(웹 배포는 대상이 아님). 두 엔진 모두 최신 SQLite라서 기기에서 안 되는 문법도 실행된다. 그래서 아래 방언 검사기를 반드시 통과해야 한다.
+- SQL 분할·읽기 가드·바뀐 테이블 추출·파일 이름 규칙은 TS `src/db/sqlUtils.ts`·`types.ts`·`migrations.ts`와 Java `LocalDbSql.java`(Android 의존 없음)에 같은 규칙으로 두고, 공용 사례 `tests/fixtures/local_db/sql_cases.json`을 Node(`tests/test_local_db.mjs`)와 JUnit(`LocalDbUtilsTest`)이 함께 읽는다. 분할기는 트리거(`BEGIN … END` 안 세미콜론)를 다루지 않으므로 마이그레이션에 트리거를 쓰지 않는다.
+- 값 바인딩: 정수(JSON에서 Integer·Long)는 `bindLong`, 실수 `bindDouble`, boolean 1/0, 문자열, null. 읽을 때 `FIELD_TYPE_INTEGER`는 `long`, FLOAT는 `double`, BLOB은 base64 문자열.
 
 ### 1.2 마이그레이션: 한 줄짜리 순서
 
 - `src/db/migrations/NNN_설명.sql` (`001_init.sql`, `002_…`). 번호는 빈칸 없이 늘리고, 한 번 배포한 파일은 고치지 않는다.
-- `src/db/migrations/`를 단일 원본으로 두고, 빌드·동기화 시 Android assets(`public/db/migrations/`)에 포함한다(Java 쪽에 별도 SQL 사본을 손으로 두지 않는다).
-- **Java `LocalDbHelper`가 DB를 열 때 assets의 마이그레이션 파일을 읽어 `PRAGMA user_version` 순서대로 직접 적용**하고, 같은 트랜잭션 안에서 `PRAGMA user_version = N`을 올린다. 따라서 앱 업데이트 후 화면을 열기 전에 백그라운드 워커가 먼저 깨어나도 스키마가 자동으로 최신화된다.
+- `src/db/migrations/`를 단일 원본으로 두고, Gradle 작업 `copyDbMigrations`(`android/app/build.gradle`)가 빌드할 때마다 생성 assets 폴더의 `db/migrations/`로 복사한다(AGP `variant.sources.assets.addGeneratedSourceDirectory`). APK 안 경로는 `assets/db/migrations/NNN_*.sql`이고 `npx cap sync` 없이도 최신 원본이 들어간다. Java 쪽에 SQL 사본을 두거나 git에 커밋하지 않는다.
+- **Java `LocalDbHelper`가 DB를 열 때 assets의 마이그레이션 파일을 읽어 `PRAGMA user_version` 순서대로 직접 적용**하고, 같은 트랜잭션 안에서 `PRAGMA user_version = N`을 올린다(`SQLiteOpenHelper`의 버전 = 마이그레이션 개수, `onCreate`/`onUpgrade`가 트랜잭션 안에서 실행). 번호는 `001`부터 빈칸 없이 이어져야 하고, 아니면 열기가 실패한다. DB가 앱보다 새 버전이면(내려가기) 실패한다. 따라서 앱 업데이트 후 화면을 열기 전에 백그라운드 워커가 먼저 깨어나도 스키마가 자동으로 최신화된다.
 - Node 테스트와 웹 개발 환경에서는 같은 `src/db/migrations/*.sql` 파일을 실행한다.
+- **`002+`에서 `v_agenda`가 참조하는 테이블·열을 바꿀 때**: SQLite 뷰는 `ALTER`가 없고, 참조 열을 바꾸면 뷰가 깨진 채 남을 수 있다. 같은 마이그레이션 안에서 `DROP VIEW IF EXISTS v_agenda;` → 테이블 변경 → `CREATE VIEW v_agenda AS …`(전체 정의 다시) 순서로 쓴다. `001_init.sql`의 뷰 정의는 고치지 않는다.
 
 ### 1.3 계정별 DB 파일 (D2)
 
 | 파일 | 언제 | 내용 |
 | --- | --- | --- |
-| `hs_app_<sessionTag>.db` | 로그인한 계정 | 그 계정의 원격 캐시·사용자 상태·장부 전부 |
+| `hs_app_<accountTag>.db` | 로그인한 계정 | 그 계정의 원격 캐시·사용자 상태·장부 전부 |
+| `hs_app_<accountTag>_2.db`, `_3` … | 앞 8자리가 겹친 다른 계정 | 같음 |
 | `hs_app_guest.db` | 로그아웃 상태, 로그인 전 학교 소식 보기 | 공개 정보(학교 공지·학사일정)만 |
 
-- `sessionTag`는 `DebugLog.sessionTag`와 같은 규칙(학번 해시 앞 6자리)이라 파일 이름에 학번이 드러나지 않는다.
-- DB 안 `meta` 테이블에 학번 전체 해시(`account_hash`)를 둔다. 열 때 값이 다르면(6자리가 겹친 경우) `hs_app_<sessionTag>_2.db`처럼 다음 이름을 쓴다.
+- **계정 해시**: 정규화한 계정 아이디(`userId.trim().toLowerCase()`)의 SHA-256 (Java는 JS `trim()`과 같게 NBSP·BOM·전각 공백·줄 구분자까지 지우는 `LocalDbSql.trimUnicode`를 쓴다. 공용 사례 `sql_cases.json`의 `accountHash`) 64자리 소문자 hex. TS `computeAccountHash`(Web Crypto), Java `LocalDbSql.accountHash`(워커용)가 같은 값을 낸다. 플러그인에는 이 해시만 넘긴다.
+- **`accountTag`** = 해시 앞 8자리. 파일 이름에 학번이 드러나지 않는다. `DebugLog.sessionTag`는 로그인마다 바뀌는 `JSESSIONID`를 해시하므로 **파일 이름에 쓰지 않는다**.
+- DB 안 `meta(key='account_hash')`에 해시 전체를 둔다(게스트는 `'guest'`). 새 파일을 만드는 마이그레이션 트랜잭션 안에서 함께 기록한다.
+- 파일 고르기: `hs_app_<tag>.db`, `_2`, `_3` … (최대 16)을 차례로 보며 `meta.account_hash`가 같은 파일을 쓴다. 없으면 재사용할 수 있는 첫 자리에 새로 만든다. 재사용 가능한 자리는 **없는 파일, 0바이트 파일, 테이블이 하나도 없고 `user_version = 0`인 빈 SQLite 파일뿐**이다. 테이블은 있는데 주인 기록이 없는 파일(인수하지 않음), 테이블 없이 `user_version`만 오른 파일(열어도 마이그레이션이 돌지 않아 영구 실패), 손상·비-SQLite 파일은 건드리지 않고 다음 자리로 넘어간다. 주인 기록(`meta.account_hash`)은 새 파일을 만드는 마이그레이션 트랜잭션 안에서만 쓰고, 열 때(`onOpen`) 덧붙이지 않는다. 다른 계정 파일을 살펴볼 때는 읽기 전용으로 열고, `-shm`이 없어 실패하면 `ENABLE_WRITE_AHEAD_LOGGING`을 붙인 읽기/쓰기로 한 번 더 열어 그 파일의 WAL 모드를 풀지 않는다. 두 경우 모두 파일을 지우지 않는 no-op `DatabaseErrorHandler`를 넘겨 Android 기본 처리기(`SQLITE_CORRUPT`·`NOTADB`에서 파일 삭제)를 막는다. 앞 자리 파일이 지워져 빈칸이 생겨도 뒤 자리 계정은 자기 파일을 계속 찾는다.
 - 계정 전환은 파일만 바꾼다. 이전 계정 데이터를 지우는 코드가 필요 없고, 다른 계정 데이터를 볼 수 없다.
 - 로그아웃하면 그 계정 파일(`-wal`·`-shm` 포함)을 지운다. 지금 "로그아웃하면 저장한 비밀번호와 화면 데이터를 지워요" 안내와 같다. 게스트 파일은 남긴다.
 - 로그인할 때 게스트 DB의 공개 데이터(학교 공지 읽음 기준 등)를 새 계정 DB로 옮기는 일은 `import` 한 번으로 한다. 지금 `App.tsx`가 `homepage`·`schoolReads`를 이어 받는 동작과 같다.
 
 ### 1.4 SQL 방언 규칙 (SQLite 3.8.x 기준)
 
-기기마다 내장 SQLite 판이 다르다. 그래서 가장 보수적인 3.8.x 문법만 쓴다. `tests/check_sql_dialect.mjs`가 `src/db/**`의 `.sql`과 `.ts`(문자열 안 SQL)를 검사하고, `npm test`가 실패하게 한다.
+기기마다 내장 SQLite 판이 다르다. 그래서 가장 보수적인 3.8.x 문법만 쓴다. `tests/check_sql_dialect.mjs`가 `src/**`(`.sql`·`.ts`·`.tsx`)와 `android/app/src/main/java/kr/ac/hs/lmsnotifier/**`(`.java` 문자열 안 SQL)를 검사하고, `npm test`가 실패하게 한다.
 
 | 금지 | 대신 |
 | --- | --- |
@@ -98,14 +105,15 @@ UPDATE rc_todo SET course_id = ?, kind = ?, title = ?, due_at = ?, sync_gen = ? 
 | --- | --- | --- |
 | `rc_course` | `course_id` | `courses` |
 | `rc_todo` (과제·강의·퀴즈) | `item_id`(지금 ID 규칙 그대로, Java `TodoListParser`와 같음) | `assignments`·`lectures` |
-| `rc_course_notice` | `notice_id` | `notices` |
-| `rc_material` | `material_id` | `materials` |
+| `rc_course_notice` | `notice_id` (`course_name` 포함) | `notices` |
+| `rc_material` | `material_id` (`course_name` 포함) | `materials` |
 | `rc_school_notice` | `(source_id, no)` | `homepage` 게시판 |
 | `rc_event` (학사일정·신청 기간·비교과 통합, 물질화 열 포함) | `(src_kind, src_id)` | `homepage` 학사일정, `academicData.applicationPeriods`, 이룸 교내비교과 |
 | `rc_academic` | `dataset`(시간표·성적·학적 등, 값은 JSON TEXT) | `academicData` |
 | `rc_profile` | 한 줄 | `profile` |
 
 모든 `rc_*`에는 `sync_gen INTEGER`(이 행을 마지막으로 쓴 동기화 번호)와 `fetched_at INTEGER`가 있다.
+`rc_todo`·`rc_course_notice`·`rc_material`의 `course_name TEXT NOT NULL DEFAULT ''`은 `course_id`가 없는 항목(`PORTAL_LMS` 이러닝·교수학습 공지 등, `lmsScraper.ts`)을 화면에서 구분하는 이름이다.
 
 **② 사용자 영구 상태 `us_*`**: 사용자만 만든다. 동기화 코드는 쓸 수 없다(import 경계 + `CacheTx` 거부).
 
@@ -119,6 +127,8 @@ UPDATE rc_todo SET course_id = ?, kind = ?, title = ?, due_at = ?, sync_gen = ? 
 
 원격 항목이 사라져도 `us_*` 행은 남는다. 화면은 조인으로만 합친다.
 
+`us_read.is_read INTEGER NOT NULL DEFAULT 1`: 1은 읽음, 0은 학생이 명시적으로 '안 읽음'으로 되돌린 것(지금 `schoolReads[key] = false`, `utils/schoolRead.ts`). 행이 없으면 기본 규칙(읽음 기준 번호·날짜)으로 판단한다. 따라서 **읽음 판정은 행 존재가 아니라 `is_read = 1`로 한다**(예: `COALESCE(r.is_read, 0) AS is_read`, 행 존재만 보는 `r.item_key IS NOT NULL`은 틀림).
+
 **③ 공용 장부·동기화 메타 `lg_*`, `sync_*`, `meta`**: 앱과 워커가 함께 보는 기록.
 
 | 테이블 | 용도 | 지금 위치 |
@@ -126,7 +136,7 @@ UPDATE rc_todo SET course_id = ?, kind = ?, title = ?, due_at = ?, sync_gen = ? 
 | `lg_seen` | 이미 본(알린) 항목 키. 중복 알림 방지 | `seenItemKeys`, `seenProgramIds`, `notifiedPeriodIds` |
 | `lg_sent_reminder` | 보낸 마감 알림 | `sentReminders` |
 | `lg_notification_log` | 발송 장부(`key PK`, `entity`, `channel`, `sent_at`, `by`). `INSERT OR IGNORE`에 성공한 쪽만 알림 발송 | JS·Java 중복 알림 원자적 차단 |
-| `lg_school_baseline` | 출처별 읽음 기준 번호 | `homepage.readBaseline` |
+| `lg_school_baseline` | 출처별 기준 번호: `baseline_no`(읽음 기준, 아직 없으면 NULL), `last_seen_no`(앱이 본 최대 글 번호, `MAX`로만 올리는 high-water mark), `worker_notified_no`(워커가 알린 최대 번호, 워커 전용). 7단계 워커 규칙: `워커 기준 번호 = MAX(last_seen_no, worker_notified_no)`이며, 워커가 처음 기준을 잡을 때는 `worker_notified_no`에 기록한다 | `homepage.readBaseline`, `homepage.lastSeenArtclNo`, Java `SchoolNoticeChecker`의 `school_seen`·`school_notified` |
 | `sync_state` | 출처별 마지막 성공·실패 시각, 오류 코드 | `lastSyncAt` 등 |
 | `meta` | `account_hash`, 만든 앱 버전 | — |
 
@@ -168,6 +178,7 @@ const rows = useLive('agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN
 - 앱 전체에 캐시가 하나 있다. 키는 `key + JSON(params)`이고 최대 64개 LRU다. 같은 키를 쓰는 화면들은 결과를 공유하고, 화면을 다시 열면 캐시 값을 먼저 보여 준 뒤 새로 읽는다.
 - `localDbChange` 이벤트(또는 앱 복귀 때 `changes({since})`)의 `tables`와 겹치는 항목만 다시 읽는다. `'*'`이면 모두 다시 읽는다.
 - 읽기 결과가 이전과 같으면(얕은 비교) 리렌더하지 않는다.
+- **`seq` 역순 도착**: 이벤트·`changes()` 응답·읽기 결과는 비동기로 와서 `seq` 순서가 뒤바뀔 수 있다. 받은 이벤트의 `tables`는 `seq`가 이미 본 값보다 작아도 **항상 무효화**에 쓰고(건너뛰면 갱신을 놓침), 마지막으로 본 번호는 `lastSeq = Math.max(lastSeq, e.seq)`로만 올린다(내려가면 `changes(since)`가 같은 변경을 다시 받거나 `['*']`로 전체 재조회).
 - 쓰기 훅은 따로 두지 않는다. 사용자 행동은 `repos/userState` 함수가 `batch`로 쓰고, 변경 이벤트로 화면이 갱신된다.
 
 ## 2. 단계별 계획 (0~8)
@@ -177,7 +188,7 @@ const rows = useLive('agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN
 | 단계 | 내용 | 검증 기준 |
 | --- | --- | --- |
 | **0** 안전망 | 이 문서, minSdk 26, `dataExtractionRules`, Gemini 제거(구 설정 하위 호환), 공용 fixture(`tests/fixtures/` LMS todo·K2Web 목록, TS·Java 같은 파일), SQL 방언 검사기, import 경계 검사기 | 세 명령 통과. 검사기 자기 검증(위반 샘플 실패·정상 샘플 통과). 구 `geminiApiKey`·`useGeminiSummary`·`sec_gemini_api_key`가 남은 설정을 불러와도 오류 없이 지워짐(Test 41) |
-| **1** LocalDb 뼈대 | Java `LocalDbPlugin`(query/batch/changes) + `LocalDbHelper` assets 마이그레이션 러너, TS 브리지, Node(`node:sqlite`) 구현, `001_init.sql`(세 계층 빈 테이블), 계정별 파일 열기·전환·로그아웃 삭제 | Node 테스트: 마이그레이션 0→N, 재실행해도 변화 없음, `batch` 중간 실패 시 전부 취소, `changes` 테이블 목록. 에뮬레이터(API 26·36): 계정 A/B 전환 시 서로 데이터가 안 보임, 로그아웃 후 파일 없음, `adb backup`·기기 이전 대상 아님, Hot 프리페치 150ms 기준 실측 |
+| **1** LocalDb 뼈대 | Java `LocalDbPlugin`(query/batch/changes/deleteAccount) + `LocalDbHelper` assets 마이그레이션 러너, TS 브리지, Node(`node:sqlite`) 구현, `001_init.sql`(세 계층 빈 테이블), 계정별 파일 열기·전환·로그아웃 삭제 | Node 테스트: 마이그레이션 0→N, 재실행해도 변화 없음, `batch` 중간 실패 시 전부 취소, `changes` 테이블 목록. 에뮬레이터(API 26·36): 계정 A/B 전환 시 서로 데이터가 안 보임, 로그아웃 후 파일 없음, `adb backup`·기기 이전 대상 아님, Hot 프리페치 150ms 기준 실측 |
 | **2** 원격 캐시 1차 (LMS) | `CacheTx`, `rc_course`·`rc_todo`·`rc_course_notice`·`rc_material`. 기존 `AppStateData` 저장은 유지하고 DB에 함께 쓴다(그림자 쓰기) | 같은 동기화 결과로 DB 행과 `AppStateData`가 같음(fixture 기반 비교 테스트). ID가 Java `TodoListParser`와 같음(fixture). 부분 실패 시 이전 행 유지 |
 | **3** 사용자 상태 이전 | `us_read`·`us_read_from`·`us_alert_override`·`us_course_link`, 기존 `readNoticeIds`·`schoolReads`·`scheduleAlertOverrides` 1회 import(멱등), 읽음 표시를 DB에서 읽고 쓰기 | import 두 번 해도 같은 결과. 동기화 뒤에도 읽음 유지(동기화 코드가 `us_*`를 못 씀: 경계 검사 + CacheTx 거부 테스트) |
 | **4** 일정 물질화 | `rc_event` 물질화(학교 일정·신청 기간·비교과) + 로직 없는 `v_agenda` 뷰(`rc_todo` + `rc_event`), 오늘·일정 화면을 `useLive`로 | 변환 함수 단위 테스트(마감 계산·카테고리 분류·중복 제거가 지금 `parseLectureDeadline`·`schedule.ts`·Java `parseDeadlineMs`와 같음). 화면 결과가 이전 구현과 같음(오프라인 미리보기) |
@@ -196,3 +207,18 @@ const rows = useLive('agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN
 - `npm test` = 기존 Test 1~62 + fixture + 검사기 자기 검증 + 두 검사기 실행 (네트워크 접속 없음)
 
 minSdk 26이 되어 `Build.VERSION_CODES.M`·`O` 분기 일부가 항상 참이 되지만, 0단계에서는 동작을 바꾸지 않으려고 그대로 두었다(8단계 정리 대상).
+
+
+## 4. 1단계에서 만든 것
+
+- `src/db/migrations/001_init.sql`: 세 계층 빈 테이블 20개(`rc_*` 9, `us_*` 5, `lg_*` 4, `sync_state`, `meta`) + 인덱스 + `v_agenda`. `v_agenda` 열: `entry_kind`('todo'|'event'), `src_kind`(할 일은 `'todo'`), `src_id`, `sub_kind`, `course_id`, `course_name`, `title`, `category`, `starts_at`, `due_at`, `progress`, `alert_on`(`us_alert_override` 우선, 없으면 할 일 1·일정 `rc_event.alert_on`), `user_done`(`us_item_flag.flag='done'`). `us_item_flag.flag='hidden'`은 뺀다. 일정 중복 제거는 TS가 진 행을 `eligible = 0`으로 물질화한다(뷰는 고르지 않음)
+- TS: `src/db/types.ts`, `sqlUtils.ts`, `migrations.ts`, `nodeDriver.ts`, `nativeDriver.ts`, `webDriver.ts`, `index.ts`(`getLocalDb()`). 아직 어떤 화면도 쓰지 않는다(`hs_lms_state` 그대로)
+- Java: `LocalDbSql`(순수 규칙), `LocalDbHelper`(WAL, `busy_timeout` 5000, `foreign_keys` OFF, assets 마이그레이션), `LocalDbPlugin`(`localDbChange` 이벤트), `MainActivity`에 등록
+- **WAL·`busy_timeout`은 연결마다 걸린다**: `AccountOpenHelper.onConfigure`의 `PRAGMA busy_timeout = 5000`은 주 연결에만 걸리고 WAL 읽기 연결은 Android 기본값으로 남는다. 따라서 앱(플러그인)·워커·알람·위젯 등 Java 쪽은 모두 프로세스 싱글턴 `LocalDbHelper.get(ctx)`(`synchronized` 직렬화)를 거쳐 연다. `SQLiteDatabase.openDatabase`나 별도 `SQLiteOpenHelper`로 같은 파일을 직접 열면 `busy_timeout`이 없어 워커와 겹칠 때 바로 `SQLITE_BUSY`가 나고, WAL 설정 없이 쓰기 연결을 열면 저널 모드가 풀릴 수 있다
+- 자리표시자 값은 세 드라이버 모두 `types.ts`의 `sanitizeSqlParams`·`sanitizeStatements`로 직렬화 전에 검사한다: `undefined`→`null`, `NaN`·`±Infinity`와 문자열·숫자·boolean·null 밖의 값(객체·배열·bigint 등)은 거부(JSON이 조용히 `null`로 바꾸는 것을 막음). BLOB 조회 결과는 네이티브·Node 모두 base64 문자열
+- 1단계 리뷰 보완(12-17): `us_read.is_read`, `lg_school_baseline`의 `baseline_no` NULL 허용·`last_seen_no`·`worker_notified_no`, `rc_course_notice`·`rc_material.course_name`, 손상 파일 자동 삭제 차단, 주인 없는 파일 인수 금지, `INSERT/UPDATE OR ROLLBACK` batch 차단, 리스너 오류 격리, 개발 서버 본문 16MB 상한(`Content-Length` 선검사 + `Connection: close`)·UTF-8 디코딩, 소스 zip에서 `.localdb/` 제외, SQL 방언 검사기 `src/**` + Java 소스 확장
+- 추후 단계 주의점: 6단계 전에 자기 DB(`AccountOpenHelper`)가 손상되면 `us_*`까지 지우는 기본 `DefaultDatabaseErrorHandler` 대신 `.corrupt` 백업(이름 변경) 핸들러를 넘길 것. 또한 `rc_academic.json`·`rc_course_notice_body.body_html`은 API 28+ `CursorWindow` 한 행 2MB 한도 안에서 유지할 것
+- Gradle `copyDbMigrations`, 단위 테스트 입력에 `src/db/migrations` 추가
+- 테스트: `tests/test_local_db.mjs`(`npm test`), `LocalDbUtilsTest`(JUnit), `LocalDbInstrumentedTest`(기기, `./gradlew connectedDebugAndroidTest`). 기기 테스트는 테스트 전용 계정 해시만 쓰고 지우며 게스트 파일에는 쓰지 않는다
+- 기기 측정(12-17, `LocalDbInstrumentedTest.hotPrefetchTiming`, 할 일 300·일정 200·과목 공지 300·학교 공지 200·과목 20 → 1231행 읽기): API 34 에뮬레이터(`lmsTest`) 42ms → 보완 후 7개 테스트 45ms, API 36(`lmsTest36`) 11ms. 기준 150ms 통과. API 26 실기기·에뮬레이터는 아직 없음
+- 남은 1단계 검증: API 26 기기, `adb backup`·기기 이전 제외 확인(0단계 `dataExtractionRules`로 설정만 됨)

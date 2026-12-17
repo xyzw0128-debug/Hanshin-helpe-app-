@@ -11,3 +11,4 @@ TS 테스트(`tests/test_fixtures.mjs`, `npm test`)와 Java JUnit 테스트(`and
 | --- | --- | --- |
 | `lms_todo/` | `LmsScraperService.parseTodoListHtml` (+ `parseLectureDeadline`) | `TodoListParser.parse` / `parseDeadlineMs` |
 | `k2web_board/` | `homepageScraper.parseBoardList` / `findNewNotices` | `SchoolNoticeParser.parse("k2", …)` / `findNew` |
+| `local_db/sql_cases.json` | `src/db/sqlUtils.ts`·`migrations.ts`·`types.ts` (`tests/test_local_db.mjs`) | `LocalDbSql` (`LocalDbUtilsTest`) — SQL 문장 분할·읽기 가드·바뀐 테이블·마이그레이션 정렬·계정 파일 이름 |

@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { findSqlViolations, checkDirs, extractTsStrings } from './check_sql_dialect.mjs';
+import { findSqlViolations, checkDirs, extractTsStrings, extractJavaStrings } from './check_sql_dialect.mjs';
 import { findImportViolations, resolveToSrc } from './check_import_boundaries.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -77,18 +77,37 @@ console.log('Safety 1: SQL dialect checker...');
   for (const code of tsGood) assert.deepStrictEqual(rules(code, 'ts'), [], `정상 TS가 걸림: ${code.slice(0, 60)}`);
   assert.deepStrictEqual(extractTsStrings("a('x'); b(`y${z}w`); // 'c'"), ['x', 'y ? w']);
 
+  // Java: + 로 이어진 문자열 SQL 검사, char 리터럴·주석·비-SQL 문자열 무시
+  const javaBad = `
+    String q = "INSERT INTO t(a) VALUES(?) " + // 이어진 줄
+      "ON CONFLICT(a) DO UPDATE SET a = 1";
+  `;
+  assert.ok(rules(javaBad, 'java').length >= 1, 'Java 이어진 문자열 안 UPSERT');
+  assert.ok(rules('String q = "SELECT a\\nRETURNING a";', 'java').length >= 1, 'Java \\n 뒤 RETURNING');
+  const javaGood = [
+    '// INSERT OR REPLACE 금지\nchar q = \'"\'; String s = "INSERT OR IGNORE INTO t(a) VALUES (?)";',
+    'String msg = "migration 1 -> 2 returning format(x)";',
+  ];
+  for (const code of javaGood) assert.deepStrictEqual(rules(code, 'java'), [], `정상 Java가 걸림: ${code.slice(0, 60)}`);
+  assert.deepStrictEqual(extractJavaStrings('char q = \'"\'; String s = "SELECT 1 " + /* c */ "FROM t";'), ['SELECT 1 FROM t']);
+
   // 폴더 검사 + CLI 종료 코드 (임시 폴더)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-dialect-'));
   try {
     fs.mkdirSync(path.join(tmp, 'migrations'));
     fs.writeFileSync(path.join(tmp, 'migrations', '001_init.sql'), good[0]);
     fs.writeFileSync(path.join(tmp, 'repo.ts'), tsGood[0]);
+    fs.writeFileSync(path.join(tmp, 'Worker.java'), javaGood[0]);
     assert.deepStrictEqual(checkDirs([tmp]).problems, []);
     execFileSync('node', [path.join(here, 'check_sql_dialect.mjs'), tmp], { stdio: 'ignore' });
 
     fs.writeFileSync(path.join(tmp, 'migrations', '002_bad.sql'), bad['INSERT OR REPLACE']);
     assert.strictEqual(checkDirs([tmp]).problems.length, 1);
     assert.throws(() => execFileSync('node', [path.join(here, 'check_sql_dialect.mjs'), tmp], { stdio: 'ignore' }), 'CLI가 위반에서 실패해야 함');
+
+    fs.unlinkSync(path.join(tmp, 'migrations', '002_bad.sql'));
+    fs.writeFileSync(path.join(tmp, 'BadWorker.java'), javaBad);
+    assert.strictEqual(checkDirs([tmp]).problems.length, 1, '.java 파일 위반도 checkDirs가 잡아야 함');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
